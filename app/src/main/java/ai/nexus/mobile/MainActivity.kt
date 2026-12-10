@@ -70,7 +70,7 @@ private val White = Color(0xFFF7F4FF)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { NexusApp(this) }
+        setContent { NexusApp(this, intent) }
     }
 }
 
@@ -79,16 +79,18 @@ private data class NexusTask(val id: Long, val title: String, val due: String, v
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NexusApp(context: Context) {
+private fun NexusApp(context: Context, launchIntent: Intent? = null) {
     var apiKey by remember { mutableStateOf(SecureKeyStore.load(context)) }
     var showSettings by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
-    var attachedPhoto by remember { mutableStateOf<Uri?>(null) }
+    val sharedText = remember { if (launchIntent?.action == Intent.ACTION_SEND) launchIntent.getStringExtra(Intent.EXTRA_TEXT).orEmpty() else "" }
+    val sharedImage = remember { if (launchIntent?.action == Intent.ACTION_SEND) launchIntent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) else null }
+    var attachedPhoto by remember { mutableStateOf<Uri?>(sharedImage) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by remember { mutableIntStateOf(if (sharedImage != null) 1 else if (sharedText.isNotBlank()) 2 else 0) }
     var showAddTask by remember { mutableStateOf(false) }
-    var scheduleText by remember { mutableStateOf(context.getSharedPreferences("nexus_schedule", Context.MODE_PRIVATE).getString("text", "") ?: "") }
+    var scheduleText by remember { mutableStateOf(sharedText.ifBlank { context.getSharedPreferences("nexus_schedule", Context.MODE_PRIVATE).getString("text", "") ?: "" }) }
     val messages = remember { mutableStateListOf<ChatMessage>().apply { addAll(loadMessages(context)) } }
     val tasks = remember { mutableStateListOf<NexusTask>().apply { addAll(loadTasks(context)) } }
     val scope = rememberCoroutineScope()
