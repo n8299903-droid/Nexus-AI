@@ -558,7 +558,7 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String,
     }
     try {
         val chat = JSONArray()
-        chat.put(JSONObject().put("role", "system").put("content", "Ты Nexus AI, персональный помощник. Отвечай ясно, по-русски, структурируй сложные ответы."))
+        chat.put(JSONObject().put("role", "system").put("content", "Ты Nexus AI, персональный учебный помощник. Отвечай кратко и понятно по-русски. В домашних заданиях строго следуй способу решения, формату и требованиям, которые задаёт пользователь; не подменяй их своим способом. Если пользователь просит объяснить, объясняй простыми словами и по шагам. Для контрольной помогай тренироваться и разбирать ошибки."))
         history.forEach { chat.put(JSONObject().put("role", if (it.fromUser) "user" else "assistant").put("content", it.text)) }
         val userContent: Any = if (imageDataUrl == null) prompt else JSONArray()
             .put(JSONObject().put("type", "text").put("text", prompt))
