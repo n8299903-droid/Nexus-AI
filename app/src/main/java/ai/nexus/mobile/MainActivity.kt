@@ -1,6 +1,8 @@
 package ai.nexus.mobile
 
 import android.app.Activity
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -16,6 +18,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -123,6 +128,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
             containerColor = Night,
             topBar = {
                 TopAppBar(
+                    navigationIcon = { if (tab != 0) IconButton(onClick = { tab = 0 }) { Icon(Icons.Default.Home, contentDescription = "На главную", tint = White) } },
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
@@ -173,6 +179,9 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                         .background(Brush.verticalGradient(listOf(Color(0xFF171126), Night, Night)))
                         .padding(horizontal = 16.dp)
                 ) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Обычный" to "", "Объясни" to "Объясни простыми словами: ", "Реши задачу" to "Реши задачу пошагово: ", "Контрольная" to "Ответ краткий и понятный: ").forEach { (label, prompt) -> AssistChip(onClick = { draft = prompt }, label = { Text(label) }) }
+                    }
                     if (messages.isEmpty()) {
                         Spacer(Modifier.height(24.dp))
                         Surface(color = Panel, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
@@ -353,7 +362,8 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
 
         if (showAddTask) {
             var title by remember { mutableStateOf("") }
-            var due by remember { mutableStateOf("") }
+            var dueAt by remember { mutableLongStateOf(System.currentTimeMillis() + 3600000L) }
+            val dueLabel = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale("ru")).format(java.util.Date(dueAt))
             AlertDialog(
                 onDismissRequest = { showAddTask = false },
                 containerColor = Panel,
@@ -362,13 +372,23 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                     Column {
                         OutlinedTextField(value = title, onValueChange = { title = it }, singleLine = true, label = { Text("Что нужно сделать?") })
                         Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(value = due, onValueChange = { due = it }, singleLine = true, label = { Text("Срок (например, завтра 18:00)") })
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = {
+                                val c = java.util.Calendar.getInstance().apply { timeInMillis = dueAt }
+                                DatePickerDialog(context, { _, y, m, d -> dueAt = java.util.Calendar.getInstance().apply { timeInMillis = dueAt; set(y, m, d) }.timeInMillis }, c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH), c.get(java.util.Calendar.DAY_OF_MONTH)).show()
+                            }, modifier = Modifier.weight(1f)) { Text("Выбрать дату") }
+                            OutlinedButton(onClick = {
+                                val c = java.util.Calendar.getInstance().apply { timeInMillis = dueAt }
+                                TimePickerDialog(context, { _, h, m -> dueAt = java.util.Calendar.getInstance().apply { timeInMillis = dueAt; set(java.util.Calendar.HOUR_OF_DAY, h); set(java.util.Calendar.MINUTE, m); set(java.util.Calendar.SECOND, 0) }.timeInMillis }, c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE), true).show()
+                            }, modifier = Modifier.weight(1f)) { Text("Время") }
+                        }
+                        Text(dueLabel, color = Violet, fontSize = 12.sp)
                     }
                 },
                 confirmButton = {
                     TextButton(onClick = {
                         if (title.isNotBlank()) {
-                            tasks.add(NexusTask(System.currentTimeMillis(), title.trim(), due.trim(), false))
+                            tasks.add(NexusTask(System.currentTimeMillis(), title.trim(), dueLabel, false))
                             saveTasks(context, tasks)
                             showAddTask = false
                         }
@@ -424,7 +444,7 @@ private fun ToolsScreen(onCalculator: () -> Unit, onExplain: () -> Unit, onTest:
     var expression by remember { mutableStateOf("") }
     var result by remember { mutableStateOf("") }
     val keys = listOf("7","8","9","÷","4","5","6","×","1","2","3","−","0",".","C","+")
-    Column(Modifier.fillMaxSize().background(Night).padding(16.dp)) {
+    Column(Modifier.fillMaxSize().background(Night).verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("Инструменты", color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
         Text("Быстрые помощники для учёбы", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
         Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
