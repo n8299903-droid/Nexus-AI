@@ -1,23 +1,35 @@
 package ai.nexus.mobile
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Bundle
+import android.speech.RecognizerIntent
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
-import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.*
@@ -26,17 +38,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
@@ -58,145 +70,209 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-data class ChatMessage(val text: String, val fromUser: Boolean)
+private data class ChatMessage(val text: String, val fromUser: Boolean)
+private data class NexusTask(val id: Long, val title: String, val due: String, val done: Boolean)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NexusApp(context: Context) {
     var apiKey by remember { mutableStateOf(SecureKeyStore.load(context)) }
     var showSettings by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
+    var attachedPhoto by remember { mutableStateOf<Uri?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val messages = remember { mutableStateListOf<ChatMessage>() }
+    var tab by remember { mutableIntStateOf(0) }
+    var showAddTask by remember { mutableStateOf(false) }
+    val messages = remember { mutableStateListOf<ChatMessage>().apply { addAll(loadMessages(context)) } }
+    val tasks = remember { mutableStateListOf<NexusTask>().apply { addAll(loadTasks(context)) } }
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        attachedPhoto = uri
+        if (uri != null) { tab = 0; error = null }
+    }
+    val voiceInput = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (!spoken.isNullOrBlank()) draft = listOf(draft, spoken).filter { it.isNotBlank() }.joinToString(" ")
+    }
+
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    }
 
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = Violet,
-            background = Night,
-            surface = Panel,
-            onBackground = White,
-            onSurface = White
+            primary = Violet, secondary = Color(0xFFC6B4FF), background = Night,
+            surface = Panel, onBackground = White, onSurface = White
         )
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize().background(
-                Brush.verticalGradient(listOf(Color(0xFF171126), Night, Night))
-            ).padding(horizontal = 18.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 22.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier.size(46.dp).background(
-                        Brush.linearGradient(listOf(Color(0xFFB69AFF), Color(0xFF7040D8))),
-                        RoundedCornerShape(15.dp)
-                    ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("N", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Black)
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("NEXUS AI", color = White, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-                    Text("ТВОЙ ИНТЕЛЛЕКТУАЛЬНЫЙ ЦЕНТР", color = Muted, fontSize = 9.sp, letterSpacing = 1.2.sp)
-                }
-                IconButton(onClick = { showSettings = true }) {
-                    Icon(Icons.Default.Settings, contentDescription = "Настройки", tint = White)
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(18.dp)).padding(15.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(Modifier.size(38.dp).background(Color(0xFF30234C), CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.SmartToy, contentDescription = null, tint = Violet)
-                }
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text("Nexus готов к работе", color = White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text(if (apiKey.isBlank()) "Добавь API-ключ в настройках" else "Подключение настроено", color = Muted, fontSize = 12.sp)
-                }
-            }
-
-            if (messages.isEmpty()) {
-                Spacer(Modifier.height(32.dp))
-                Text("Чем займёмся?", color = White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                Text("Я помогу разобраться, спланировать и найти решение.", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 7.dp))
-                Spacer(Modifier.height(22.dp))
-                SuggestionCard("✦  Объяснить сложную тему", "Разложу по полочкам простым языком") { draft = "Объясни простым языком: " }
-                SuggestionCard("⌁  Составить план", "Задачи, цели и порядок действий") { draft = "Составь план: " }
-                SuggestionCard("▧  Проанализировать", "Текст, идея или проблема") { draft = "Проанализируй: " }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(vertical = 18.dp)
-                ) {
-                    items(messages) { msg ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = if (msg.fromUser) Arrangement.End else Arrangement.Start) {
+        Scaffold(
+            containerColor = Night,
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
-                                Modifier.widthIn(max = 310.dp).background(
-                                    if (msg.fromUser) Color(0xFF51358B) else Panel,
-                                    RoundedCornerShape(18.dp)
-                                ).padding(14.dp)
-                            ) { Text(msg.text, color = White, fontSize = 14.sp, lineHeight = 20.sp) }
-                        }
-                    }
-                    if (loading) item { Text("Nexus думает…", color = Violet, fontSize = 13.sp) }
-                }
-            }
-
-            error?.let {
-                Text(it, color = Color(0xFFFF8B9A), fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 18.dp)
-                    .background(Panel, RoundedCornerShape(24.dp)).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                BasicTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    modifier = Modifier.weight(1f).padding(vertical = 10.dp),
-                    textStyle = TextStyle(color = White, fontSize = 14.sp),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-                    decorationBox = { inner ->
-                        Box {
-                            if (draft.isEmpty()) Text("Напиши сообщение…", color = Muted, fontSize = 14.sp)
-                            inner()
-                        }
-                    }
-                )
-                IconButton(
-                    enabled = draft.isNotBlank() && !loading,
-                    onClick = {
-                        val prompt = draft.trim()
-                        draft = ""
-                        error = null
-                        messages.add(ChatMessage(prompt, true))
-                        loading = true
-                        scope.launch {
-                            try {
-                                if (apiKey.isBlank()) throw IllegalStateException("Сначала добавь API-ключ в настройках.")
-                                val answer = withContext(Dispatchers.IO) { askNexus(apiKey, messages.filter { !it.fromUser || it.text != prompt }.takeLast(12), prompt) }
-                                messages.add(ChatMessage(answer, false))
-                            } catch (e: Exception) {
-                                error = e.message ?: "Не удалось получить ответ."
-                            } finally { loading = false }
+                                Modifier.size(38.dp).background(
+                                    Brush.linearGradient(listOf(Color(0xFFB69AFF), Color(0xFF7040D8))),
+                                    RoundedCornerShape(13.dp)
+                                ),
+                                contentAlignment = Alignment.Center
+                            ) { Text("N", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Black) }
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text("NEXUS AI", color = White, fontWeight = FontWeight.Black, letterSpacing = 1.4.sp)
+                                Text("ТВОЙ ИНТЕЛЛЕКТУАЛЬНЫЙ ЦЕНТР", color = Muted, fontSize = 8.sp, letterSpacing = 1.sp)
+                            }
                         }
                     },
-                    modifier = Modifier.size(44.dp).background(Violet, CircleShape)
-                ) {
-                    Icon(Icons.Default.ArrowUpward, contentDescription = "Отправить", tint = Color.White)
+                    actions = {
+                        IconButton(onClick = { showSettings = true }) {
+                            Icon(Icons.Default.Settings, contentDescription = "Настройки", tint = White)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Night)
+                )
+            },
+            bottomBar = {
+                NavigationBar(containerColor = Panel, contentColor = White) {
+                    NavigationBarItem(
+                        selected = tab == 0, onClick = { tab = 0 },
+                        icon = { Icon(Icons.Default.SmartToy, contentDescription = null) },
+                        label = { Text("Ассистент") },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Violet, selectedTextColor = Violet, indicatorColor = Color(0xFF30234C))
+                    )
+                    NavigationBarItem(
+                        selected = tab == 1, onClick = { tab = 1 },
+                        icon = { Icon(Icons.Default.CalendarMonth, contentDescription = null) },
+                        label = { Text("Задачи") },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Violet, selectedTextColor = Violet, indicatorColor = Color(0xFF30234C))
+                    )
                 }
+            }
+        ) { padding ->
+            if (tab == 0) {
+                Column(
+                    Modifier.fillMaxSize().padding(padding)
+                        .background(Brush.verticalGradient(listOf(Color(0xFF171126), Night, Night)))
+                        .padding(horizontal = 16.dp)
+                ) {
+                    if (messages.isEmpty()) {
+                        Spacer(Modifier.height(24.dp))
+                        Surface(color = Panel, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(20.dp)) {
+                                Text("Твой AI-центр", color = White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                                Text("Вопросы, фотографии, голос и планы на день в одном месте.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 7.dp))
+                            }
+                        }
+                        Spacer(Modifier.height(18.dp))
+                        SuggestionCard("✦  Объяснить сложную тему", "Разложу по полочкам простым языком") { draft = "Объясни простым языком: " }
+                        SuggestionCard("▧  Проанализировать фото", "Прикрепи изображение и задай вопрос") { photoPicker.launch("image/*") }
+                        SuggestionCard("⌁  Составить план", "Разбей цель на понятные шаги") { draft = "Составь план: " }
+                        Spacer(Modifier.weight(1f))
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(vertical = 14.dp)
+                        ) {
+                            items(messages) { msg ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (msg.fromUser) Arrangement.End else Arrangement.Start) {
+                                    Surface(
+                                        color = if (msg.fromUser) Color(0xFF51358B) else Panel,
+                                        shape = RoundedCornerShape(18.dp),
+                                        modifier = Modifier.widthIn(max = 330.dp)
+                                    ) { Text(msg.text, Modifier.padding(14.dp), color = White, fontSize = 14.sp, lineHeight = 20.sp) }
+                                }
+                            }
+                            if (loading) item { Text("Nexus думает…", color = Violet, fontSize = 13.sp) }
+                        }
+                    }
+
+                    error?.let { Text(it, color = Color(0xFFFF8B9A), fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp)) }
+                    if (attachedPhoto != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
+                            Text("Фото прикреплено", color = Color(0xFFC6B4FF), fontSize = 12.sp)
+                            TextButton(onClick = { attachedPhoto = null }) { Text("Убрать", color = Muted) }
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                            .background(Panel, RoundedCornerShape(24.dp)).padding(start = 4.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { photoPicker.launch("image/*") }) {
+                            Icon(Icons.Default.AddPhotoAlternate, contentDescription = "Прикрепить фото", tint = Violet)
+                        }
+                        OutlinedTextField(
+                            value = draft, onValueChange = { draft = it },
+                            modifier = Modifier.weight(1f),
+                            placeholder = { Text("Напиши Nexus…", color = Muted, fontSize = 13.sp) },
+                            maxLines = 4,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = White, unfocusedTextColor = White,
+                                focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent,
+                                cursorColor = Violet
+                            )
+                        )
+                        IconButton(onClick = {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Говори, Nexus слушает")
+                            }
+                            runCatching { voiceInput.launch(intent) }.onFailure { error = "Голосовой ввод недоступен на этом устройстве." }
+                        }) { Icon(Icons.Default.Mic, contentDescription = "Голосовой ввод", tint = Violet) }
+                        IconButton(
+                            enabled = !loading && (draft.isNotBlank() || attachedPhoto != null),
+                            onClick = {
+                                val prompt = draft.trim().ifBlank { "Проанализируй это изображение подробно." }
+                                val photo = attachedPhoto
+                                if (apiKey.isBlank()) { showSettings = true; error = "Сначала добавь API-ключ в настройках."; return@IconButton }
+                                draft = ""
+                                attachedPhoto = null
+                                error = null
+                                messages.add(ChatMessage(if (photo != null) "📷 $prompt" else prompt, true))
+                                saveMessages(context, messages)
+                                loading = true
+                                scope.launch {
+                                    try {
+                                        val photoData = if (photo != null) withContext(Dispatchers.IO) { encodeImage(context, photo) } else null
+                                        val history = messages.dropLast(1).takeLast(10).toList()
+                                        val answer = withContext(Dispatchers.IO) { askNexus(apiKey, history, prompt, photoData) }
+                                        messages.add(ChatMessage(answer, false))
+                                        saveMessages(context, messages)
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "Не удалось получить ответ от сервера."
+                                    } finally { loading = false }
+                                }
+                            }
+                        ) { Icon(Icons.Default.Send, contentDescription = "Отправить", tint = if (loading) Muted else Violet) }
+                    }
+                }
+            } else {
+                TasksScreen(
+                    tasks = tasks,
+                    onAdd = { showAddTask = true },
+                    onToggle = { task ->
+                        val index = tasks.indexOfFirst { it.id == task.id }
+                        if (index >= 0) tasks[index] = task.copy(done = !task.done)
+                        saveTasks(context, tasks)
+                    },
+                    onDelete = { task ->
+                        tasks.removeAll { it.id == task.id }
+                        saveTasks(context, tasks)
+                    },
+                    modifier = Modifier.fillMaxSize().padding(padding)
+                )
             }
         }
 
         if (showSettings) {
+            var keyDraft by remember(apiKey) { mutableStateOf(apiKey) }
             AlertDialog(
                 onDismissRequest = { showSettings = false },
                 containerColor = Panel,
@@ -205,12 +281,9 @@ private fun NexusApp(context: Context) {
                     Column {
                         Text("DeepSeek API-ключ", color = Muted, fontSize = 12.sp)
                         Spacer(Modifier.height(8.dp))
-                        var keyDraft by remember { mutableStateOf(apiKey) }
                         OutlinedTextField(
-                            value = keyDraft,
-                            onValueChange = { keyDraft = it },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
+                            value = keyDraft, onValueChange = { keyDraft = it },
+                            singleLine = true, visualTransformation = PasswordVisualTransformation(),
                             placeholder = { Text("Вставь API-ключ") },
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = White, unfocusedTextColor = White,
@@ -218,21 +291,47 @@ private fun NexusApp(context: Context) {
                                 cursorColor = Violet
                             )
                         )
-                        Text("Ключ хранится локально на устройстве.", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
-                        Spacer(Modifier.height(12.dp))
-                        Button(
-                            onClick = {
-                                apiKey = keyDraft.trim()
-                                SecureKeyStore.save(context, apiKey)
-                                showSettings = false
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Violet),
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("Сохранить") }
+                        Text("Ключ шифруется Android Keystore и хранится только на устройстве.", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
                     }
                 },
-                confirmButton = {},
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            apiKey = keyDraft.trim()
+                            SecureKeyStore.save(context, apiKey)
+                            showSettings = false
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Violet)
+                    ) { Text("Сохранить") }
+                },
                 dismissButton = { TextButton(onClick = { showSettings = false }) { Text("Закрыть", color = Muted) } }
+            )
+        }
+
+        if (showAddTask) {
+            var title by remember { mutableStateOf("") }
+            var due by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { showAddTask = false },
+                containerColor = Panel,
+                title = { Text("Новая задача", color = White) },
+                text = {
+                    Column {
+                        OutlinedTextField(value = title, onValueChange = { title = it }, singleLine = true, label = { Text("Что нужно сделать?") })
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(value = due, onValueChange = { due = it }, singleLine = true, label = { Text("Срок (например, завтра 18:00)") })
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (title.isNotBlank()) {
+                            tasks.add(NexusTask(System.currentTimeMillis(), title.trim(), due.trim(), false))
+                            saveTasks(context, tasks)
+                            showAddTask = false
+                        }
+                    }) { Text("Добавить", color = Violet) }
+                },
+                dismissButton = { TextButton(onClick = { showAddTask = false }) { Text("Отмена", color = Muted) } }
             )
         }
     }
@@ -240,12 +339,7 @@ private fun NexusApp(context: Context) {
 
 @Composable
 private fun SuggestionCard(title: String, subtitle: String, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        color = Panel,
-        shape = RoundedCornerShape(17.dp),
-        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
-    ) {
+    Surface(onClick = onClick, color = Panel, shape = RoundedCornerShape(17.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
         Column(Modifier.padding(16.dp)) {
             Text(title, color = White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             Text(subtitle, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
@@ -253,36 +347,122 @@ private fun SuggestionCard(title: String, subtitle: String, onClick: () -> Unit)
     }
 }
 
-private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String): String {
-    val url = URL("https://api.aijuju.rest/v1/chat/completions")
-    val connection = (url.openConnection() as HttpURLConnection).apply {
+@Composable
+private fun TasksScreen(
+    tasks: List<NexusTask>,
+    onAdd: () -> Unit,
+    onToggle: (NexusTask) -> Unit,
+    onDelete: (NexusTask) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier.background(Night).padding(horizontal = 16.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Мои задачи", color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                Text("${tasks.count { !it.done }} осталось выполнить", color = Muted, fontSize = 13.sp)
+            }
+            FilledIconButton(onClick = onAdd, colors = IconButtonDefaults.filledIconButtonColors(containerColor = Violet)) {
+                Icon(Icons.Default.Add, contentDescription = "Добавить задачу", tint = Color.White)
+            }
+        }
+        if (tasks.isEmpty()) {
+            Surface(color = Panel, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(20.dp)) {
+                    Text("Пока задач нет", color = White, fontWeight = FontWeight.SemiBold)
+                    Text("Добавь первую задачу, чтобы Nexus помогал держать планы под контролем.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
+                items(tasks, key = { it.id }) { task ->
+                    Surface(color = Panel, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = task.done, onCheckedChange = { onToggle(task) }, colors = CheckboxDefaults.colors(checkedColor = Violet, uncheckedColor = Muted))
+                            Column(Modifier.weight(1f).padding(start = 6.dp)) {
+                                Text(task.title, color = if (task.done) Muted else White, fontWeight = FontWeight.Medium)
+                                if (task.due.isNotBlank()) Text(task.due, color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
+                            }
+                            IconButton(onClick = { onDelete(task) }) { Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = Muted) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String, imageDataUrl: String?): String {
+    val connection = (URL("https://api.aijuju.rest/v1/chat/completions").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         connectTimeout = 15000
-        readTimeout = 45000
+        readTimeout = 60000
         doOutput = true
         setRequestProperty("Authorization", "Bearer $apiKey")
         setRequestProperty("Content-Type", "application/json")
     }
     try {
         val chat = JSONArray()
+        chat.put(JSONObject().put("role", "system").put("content", "Ты Nexus AI, персональный помощник. Отвечай ясно, по-русски, структурируй сложные ответы."))
         history.forEach { chat.put(JSONObject().put("role", if (it.fromUser) "user" else "assistant").put("content", it.text)) }
-        chat.put(JSONObject().put("role", "user").put("content", prompt))
-        val body = JSONObject()
-            .put("model", "deepseek-v4.1-flash-1017")
-            .put("messages", chat)
-            .put("temperature", 0.6)
+        val userContent: Any = if (imageDataUrl == null) prompt else JSONArray()
+            .put(JSONObject().put("type", "text").put("text", prompt))
+            .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", imageDataUrl)))
+        chat.put(JSONObject().put("role", "user").put("content", userContent))
+        val body = JSONObject().put("model", "deepseek-v4.1-flash-1017").put("messages", chat).put("temperature", 0.6)
         connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
         val response = stream.bufferedReader().use { it.readText() }
         if (code !in 200..299) {
             val detail = runCatching { JSONObject(response).optJSONObject("error")?.optString("message") }.getOrNull()
-            throw IllegalStateException("Ошибка API HTTP $code: ${detail?.takeIf { it.isNotBlank() } ?: response.take(240)}")
+            throw IllegalStateException("Ошибка API HTTP $code: ${detail?.takeIf { it.isNotBlank() } ?: response.take(350)}")
         }
-        val root = JSONObject(response)
-        return root.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content").trim()
+        val content = JSONObject(response).getJSONArray("choices").getJSONObject(0).getJSONObject("message").get("content")
+        return if (content is String) content.trim() else content.toString()
     } finally { connection.disconnect() }
 }
+
+private fun encodeImage(context: Context, uri: Uri): String {
+    val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+        ?: error("Не удалось открыть изображение.")
+    val scaled = if (bitmap.width > 1280 || bitmap.height > 1280) {
+        val ratio = minOf(1280f / bitmap.width, 1280f / bitmap.height)
+        Bitmap.createScaledBitmap(bitmap, (bitmap.width * ratio).toInt().coerceAtLeast(1), (bitmap.height * ratio).toInt().coerceAtLeast(1), true)
+    } else bitmap
+    val output = ByteArrayOutputStream()
+    scaled.compress(Bitmap.CompressFormat.JPEG, 82, output)
+    return "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+}
+
+private fun saveMessages(context: Context, messages: List<ChatMessage>) {
+    val array = JSONArray()
+    messages.takeLast(80).forEach { array.put(JSONObject().put("text", it.text).put("user", it.fromUser)) }
+    context.getSharedPreferences("nexus_chat", Context.MODE_PRIVATE).edit().putString("history", array.toString()).apply()
+}
+
+private fun loadMessages(context: Context): List<ChatMessage> = runCatching {
+    val raw = context.getSharedPreferences("nexus_chat", Context.MODE_PRIVATE).getString("history", null) ?: "[]"
+    val array = JSONArray(raw)
+    (0 until array.length()).map { i ->
+        val item = array.getJSONObject(i)
+        ChatMessage(item.optString("text"), item.optBoolean("user"))
+    }
+}.getOrDefault(emptyList())
+
+private fun saveTasks(context: Context, tasks: List<NexusTask>) {
+    val array = JSONArray()
+    tasks.forEach { array.put(JSONObject().put("id", it.id).put("title", it.title).put("due", it.due).put("done", it.done)) }
+    context.getSharedPreferences("nexus_tasks", Context.MODE_PRIVATE).edit().putString("items", array.toString()).apply()
+}
+
+private fun loadTasks(context: Context): List<NexusTask> = runCatching {
+    val raw = context.getSharedPreferences("nexus_tasks", Context.MODE_PRIVATE).getString("items", null) ?: "[]"
+    val array = JSONArray(raw)
+    (0 until array.length()).map { i ->
+        val item = array.getJSONObject(i)
+        NexusTask(item.optLong("id"), item.optString("title"), item.optString("due"), item.optBoolean("done"))
+    }
+}.getOrDefault(emptyList())
 
 private object SecureKeyStore {
     private const val PREFS = "nexus_secure"
@@ -297,8 +477,7 @@ private object SecureKeyStore {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val encrypted = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(VALUE, Base64.encodeToString(encrypted, Base64.NO_WRAP)).apply()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(VALUE, Base64.encodeToString(encrypted, Base64.NO_WRAP)).apply()
     }
 
     fun load(context: Context): String {
@@ -319,10 +498,8 @@ private object SecureKeyStore {
         if (existing != null) return existing
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         generator.init(
-            KeyGenParameterSpec.Builder(
-                ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-            ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setRandomizedEncryptionRequired(true)
                 .build()
