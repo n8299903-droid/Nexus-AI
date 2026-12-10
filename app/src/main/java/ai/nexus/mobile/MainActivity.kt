@@ -3,6 +3,9 @@ package ai.nexus.mobile
 import android.app.Activity
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -55,6 +58,15 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.ExistingWorkPolicy
+import androidx.work.workDataOf
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -75,12 +87,28 @@ private val White = Color(0xFFF7F4FF)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7001)
         setContent { NexusApp(this, intent) }
     }
 }
 
+class TaskReminderWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val taskId = inputData.getLong("task_id", 0L)
+        val title = inputData.getString("task_title") ?: "Задача"
+        val channel = "nexus_task_reminders"
+        val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(android.app.NotificationChannel(channel, "Напоминания о задачах", android.app.NotificationManager.IMPORTANCE_HIGH))
+        val notification = NotificationCompat.Builder(applicationContext, channel)
+            .setSmallIcon(R.drawable.ic_nexus).setContentTitle("Пора выполнить задачу")
+            .setContentText(title).setStyle(NotificationCompat.BigTextStyle().bigText("Срок задачи наступил: $title"))
+            .setPriority(NotificationCompat.PRIORITY_HIGH).setAutoCancel(true).build()
+        return try { NotificationManagerCompat.from(applicationContext).notify((taskId % Int.MAX_VALUE).toInt(), notification); Result.success() } catch (_: SecurityException) { Result.success() }
+    }
+}
+
 private data class ChatMessage(val text: String, val fromUser: Boolean)
-private data class NexusTask(val id: Long, val title: String, val due: String, val done: Boolean)
+private data class NexusTask(val id: Long, val title: String, val due: String, val dueAt: Long, val done: Boolean)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -388,7 +416,10 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                 confirmButton = {
                     TextButton(onClick = {
                         if (title.isNotBlank()) {
-                            tasks.add(NexusTask(System.currentTimeMillis(), title.trim(), dueLabel, false))
+                            val taskId = System.currentTimeMillis()
+                            val newTask = NexusTask(taskId, title.trim(), dueLabel, dueAt, false)
+                            tasks.add(newTask)
+                            scheduleTaskReminder(context, newTask)
                             saveTasks(context, tasks)
                             showAddTask = false
                         }
@@ -561,6 +592,7 @@ private fun TasksScreen(
                             Column(Modifier.weight(1f).padding(start = 6.dp)) {
                                 Text(task.title, color = if (task.done) Muted else White, fontWeight = FontWeight.Medium)
                                 if (task.due.isNotBlank()) Text(task.due, color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
+                                if (!task.done) Text(countdownLabel(task.dueAt), color = Violet, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
                             }
                             IconButton(onClick = { onDelete(task) }) { Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = Muted) }
                         }
@@ -632,9 +664,24 @@ private fun loadMessages(context: Context): List<ChatMessage> = runCatching {
     }
 }.getOrDefault(emptyList())
 
+private fun scheduleTaskReminder(context: Context, task: NexusTask) {
+    val request = OneTimeWorkRequestBuilder<TaskReminderWorker>()
+        .setInitialDelay((task.dueAt - System.currentTimeMillis()).coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+        .setInputData(workDataOf("task_id" to task.id, "task_title" to task.title)).build()
+    WorkManager.getInstance(context).enqueueUniqueWork("task_${task.id}", ExistingWorkPolicy.REPLACE, request)
+}
+
+private fun countdownLabel(dueAt: Long): String {
+    val left = (dueAt - System.currentTimeMillis()).coerceAtLeast(0L) / 60000L
+    val days = left / 1440
+    val hours = (left % 1440) / 60
+    val minutes = left % 60
+    return if (dueAt <= System.currentTimeMillis()) "Срок наступил" else "Осталось: ${days}д ${hours}ч ${minutes}м"
+}
+
 private fun saveTasks(context: Context, tasks: List<NexusTask>) {
     val array = JSONArray()
-    tasks.forEach { array.put(JSONObject().put("id", it.id).put("title", it.title).put("due", it.due).put("done", it.done)) }
+    tasks.forEach { array.put(JSONObject().put("id", it.id).put("title", it.title).put("due", it.due).put("dueAt", it.dueAt).put("done", it.done)) }
     context.getSharedPreferences("nexus_tasks", Context.MODE_PRIVATE).edit().putString("items", array.toString()).apply()
 }
 
@@ -643,7 +690,7 @@ private fun loadTasks(context: Context): List<NexusTask> = runCatching {
     val array = JSONArray(raw)
     (0 until array.length()).map { i ->
         val item = array.getJSONObject(i)
-        NexusTask(item.optLong("id"), item.optString("title"), item.optString("due"), item.optBoolean("done"))
+        NexusTask(item.optLong("id"), item.optString("title"), item.optString("due"), item.optLong("dueAt", System.currentTimeMillis()), item.optBoolean("done"))
     }
 }.getOrDefault(emptyList())
 
