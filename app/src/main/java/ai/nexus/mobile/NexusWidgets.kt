@@ -73,7 +73,7 @@ class NexusScheduleWidget : GlanceAppWidget() {
         provideContent {
             Column(
                 modifier = GlanceModifier.fillMaxSize().background(WidgetBg).padding(14.dp)
-                    .clickable(actionStartActivity<MainActivity>())
+                    .clickable(actionStartActivity(Intent(context, MainActivity::class.java)))
             ) {
                 Text("Моё расписание", style = TextStyle(color = WidgetText, fontSize = 17.sp, fontWeight = FontWeight.Bold))
                 Spacer(GlanceModifier.height(7.dp))
