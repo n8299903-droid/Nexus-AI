@@ -1,6 +1,9 @@
 package ai.nexus.mobile
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -36,6 +39,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 private val Night = Color(0xFF0B0A12)
 private val Panel = Color(0xFF171522)
@@ -54,8 +62,7 @@ data class ChatMessage(val text: String, val fromUser: Boolean)
 
 @Composable
 private fun NexusApp(context: Context) {
-    val prefs = remember { context.getSharedPreferences("nexus_settings", Context.MODE_PRIVATE) }
-    var apiKey by remember { mutableStateOf(prefs.getString("api_key", "") ?: "") }
+    var apiKey by remember { mutableStateOf(SecureKeyStore.load(context)) }
     var showSettings by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
@@ -216,7 +223,7 @@ private fun NexusApp(context: Context) {
                         Button(
                             onClick = {
                                 apiKey = keyDraft.trim()
-                                prefs.edit().putString("api_key", apiKey).apply()
+                                SecureKeyStore.save(context, apiKey)
                                 showSettings = false
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Violet),
@@ -275,4 +282,51 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String)
         val root = JSONObject(response)
         return root.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content").trim()
     } finally { connection.disconnect() }
+}
+
+private object SecureKeyStore {
+    private const val PREFS = "nexus_secure"
+    private const val VALUE = "api_key"
+    private const val ALIAS = "nexus_api_key_v1"
+
+    fun save(context: Context, value: String) {
+        if (value.isBlank()) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(VALUE).apply()
+            return
+        }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val encrypted = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(VALUE, Base64.encodeToString(encrypted, Base64.NO_WRAP)).apply()
+    }
+
+    fun load(context: Context): String {
+        return try {
+            val encoded = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(VALUE, null) ?: return ""
+            val bytes = Base64.decode(encoded, Base64.NO_WRAP)
+            val iv = bytes.copyOfRange(0, 12)
+            val payload = bytes.copyOfRange(12, bytes.size)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(payload), Charsets.UTF_8)
+        } catch (_: Exception) { "" }
+    }
+
+    private fun secretKey(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = store.getKey(ALIAS, null) as? SecretKey
+        if (existing != null) return existing
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .build()
+        )
+        return generator.generateKey()
+    }
 }
