@@ -452,17 +452,45 @@ private fun ToolsScreen(onCalculator: () -> Unit, onExplain: () -> Unit, onTest:
 }
 
 private fun basicCalculate(source: String): Double {
-    val tokens = Regex("\\d+(?:\\.\\d+)?|[()+\\-*/]").findAll(source.replace(" ", "")).map { it.value }.toList()
-    require(tokens.joinToString("") == source.replace(" ", "") && tokens.isNotEmpty())
-    var i = 0
-    fun factor(): Double {
-        if (i < tokens.size && tokens[i] == "-") { i++; return -factor() }
-        if (i < tokens.size && tokens[i] == "(") { i++; val v = expression(); require(tokens.getOrNull(i) == ")"); i++; return v }
-        return tokens.getOrNull(i++)?.toDoubleOrNull() ?: error("number")
+    val cleaned = source.replace(" ", "")
+    val tokens = Regex("\\d+(?:\\.\\d+)?|[()+\\-*/]").findAll(cleaned).map { it.value }.toList()
+    require(tokens.joinToString("") == cleaned && tokens.isNotEmpty())
+    class Parser {
+        var index = 0
+        fun factor(): Double {
+            if (tokens.getOrNull(index) == "-") { index++; return -factor() }
+            if (tokens.getOrNull(index) == "(") {
+                index++
+                val value = expression()
+                require(tokens.getOrNull(index) == ")")
+                index++
+                return value
+            }
+            return tokens.getOrNull(index++)?.toDoubleOrNull() ?: error("number")
+        }
+        fun term(): Double {
+            var value = factor()
+            while (tokens.getOrNull(index) == "*" || tokens.getOrNull(index) == "/") {
+                val op = tokens[index++]
+                val next = factor()
+                value = if (op == "*") value * next else value / next
+            }
+            return value
+        }
+        fun expression(): Double {
+            var value = term()
+            while (tokens.getOrNull(index) == "+" || tokens.getOrNull(index) == "-") {
+                val op = tokens[index++]
+                val next = term()
+                value = if (op == "+") value + next else value - next
+            }
+            return value
+        }
     }
-    fun term(): Double { var v = factor(); while (i < tokens.size && tokens[i] in listOf("*","/")) { val op=tokens[i++]; val b=factor(); v=if(op=="*") v*b else v/b }; return v }
-    fun expression(): Double { var v=term(); while (i < tokens.size && tokens[i] in listOf("+","-")) { val op=tokens[i++]; val b=term(); v=if(op=="+") v+b else v-b }; return v }
-    val answer = expression(); require(i == tokens.size); return answer
+    val parser = Parser()
+    val answer = parser.expression()
+    require(parser.index == tokens.size)
+    return answer
 }
 
 @Composable
