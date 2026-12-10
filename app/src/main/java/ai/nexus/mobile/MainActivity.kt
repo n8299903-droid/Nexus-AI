@@ -2,7 +2,6 @@ package ai.nexus.mobile
 
 import android.app.Activity
 import android.app.DatePickerDialog
-import android.app.TimePickerDialog
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -58,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.net.SocketTimeoutException
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.work.CoroutineWorker
@@ -78,11 +78,11 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-private val Night = Color(0xFF0B0A12)
-private val Panel = Color(0xFF171522)
-private val Violet = Color(0xFF9B72FF)
-private val Muted = Color(0xFFAAA5B8)
-private val White = Color(0xFFF7F4FF)
+private val Night = Color(0xFF0A101B)
+private val Panel = Color(0xFF151E2D)
+private val Violet = Color(0xFF8EA7FF)
+private val Muted = Color(0xFFA8B3C5)
+private val White = Color(0xFFF3F6FC)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -161,7 +161,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 Modifier.size(38.dp).background(
-                                    Brush.linearGradient(listOf(Color(0xFFB69AFF), Color(0xFF7040D8))),
+                                    Brush.linearGradient(listOf(Color(0xFF9DBBFF), Color(0xFF456DD8))),
                                     RoundedCornerShape(13.dp)
                                 ),
                                 contentAlignment = Alignment.Center
@@ -204,7 +204,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
             } else if (tab == 1) {
                 Column(
                     Modifier.fillMaxSize().padding(padding)
-                        .background(Brush.verticalGradient(listOf(Color(0xFF171126), Night, Night)))
+                        .background(Brush.verticalGradient(listOf(Color(0xFF16243A), Color(0xFF0D1522), Night)))
                         .padding(horizontal = 16.dp)
                 ) {
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -233,7 +233,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                             items(messages) { msg ->
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = if (msg.fromUser) Arrangement.End else Arrangement.Start) {
                                     Surface(
-                                        color = if (msg.fromUser) Color(0xFF51358B) else Panel,
+                                        color = if (msg.fromUser) Color(0xFF365B9D) else Panel,
                                         shape = RoundedCornerShape(18.dp),
                                         modifier = Modifier.widthIn(max = 330.dp)
                                     ) { Text(msg.text, Modifier.padding(14.dp), color = White, fontSize = 14.sp, lineHeight = 20.sp) }
@@ -292,12 +292,14 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                                 scope.launch {
                                     try {
                                         val photoData = withContext(Dispatchers.IO) { photos.map { encodeImage(context, it) } }
-                                        val history = messages.dropLast(1).takeLast(10).toList()
+                                        val history = messages.dropLast(1).takeLast(if (photos.isNotEmpty()) 4 else 10).toList()
                                         val answer = withContext(Dispatchers.IO) { askNexus(apiKey, history, prompt, photoData) }
                                         messages.add(ChatMessage(answer, false))
                                         saveMessages(context, messages)
                                     } catch (e: Exception) {
-                                        error = e.message ?: "Не удалось получить ответ от сервера."
+                                        error = if (e is SocketTimeoutException || e.cause is SocketTimeoutException) {
+                                            "Время ожидания истекло. Попробуй отправить меньше фото или повторить запрос."
+                                        } else e.message ?: "Не удалось получить ответ от сервера."
                                     } finally { loading = false }
                                 }
                             }
@@ -308,7 +310,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                 ScheduleScreen(
                     value = scheduleText,
                     onValueChange = { scheduleText = it },
-                    onSave = { context.getSharedPreferences("nexus_schedule", Context.MODE_PRIVATE).edit().putString("text", scheduleText).apply() },
+                    onSave = { saveSchedule(context, scheduleText) },
                     onAnalyze = {
                         val text = scheduleText.trim()
                         if (text.isNotBlank() && apiKey.isNotBlank()) {
@@ -391,6 +393,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
         if (showAddTask) {
             var title by remember { mutableStateOf("") }
             var dueAt by remember { mutableLongStateOf(System.currentTimeMillis() + 3600000L) }
+            var showClockPicker by remember { mutableStateOf(false) }
             val dueLabel = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale("ru")).format(java.util.Date(dueAt))
             AlertDialog(
                 onDismissRequest = { showAddTask = false },
@@ -405,10 +408,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                                 val c = java.util.Calendar.getInstance().apply { timeInMillis = dueAt }
                                 DatePickerDialog(context, { _, y, m, d -> dueAt = java.util.Calendar.getInstance().apply { timeInMillis = dueAt; set(y, m, d) }.timeInMillis }, c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH), c.get(java.util.Calendar.DAY_OF_MONTH)).show()
                             }, modifier = Modifier.weight(1f)) { Text("Выбрать дату") }
-                            OutlinedButton(onClick = {
-                                val c = java.util.Calendar.getInstance().apply { timeInMillis = dueAt }
-                                TimePickerDialog(context, { _, h, m -> dueAt = java.util.Calendar.getInstance().apply { timeInMillis = dueAt; set(java.util.Calendar.HOUR_OF_DAY, h); set(java.util.Calendar.MINUTE, m); set(java.util.Calendar.SECOND, 0) }.timeInMillis }, c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE), true).show()
-                            }, modifier = Modifier.weight(1f)) { Text("Время") }
+                            OutlinedButton(onClick = { showClockPicker = true }, modifier = Modifier.weight(1f)) { Text("Выбрать время") }
                         }
                         Text(dueLabel, color = Violet, fontSize = 12.sp)
                     }
@@ -427,13 +427,39 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                 },
                 dismissButton = { TextButton(onClick = { showAddTask = false }) { Text("Отмена", color = Muted) } }
             )
+            if (showClockPicker) {
+                val clock = java.util.Calendar.getInstance().apply { timeInMillis = dueAt }
+                val clockState = rememberTimePickerState(
+                    initialHour = clock.get(java.util.Calendar.HOUR_OF_DAY),
+                    initialMinute = clock.get(java.util.Calendar.MINUTE),
+                    is24Hour = true
+                )
+                AlertDialog(
+                    onDismissRequest = { showClockPicker = false },
+                    containerColor = Panel,
+                    title = { Text("Выбери время", color = White) },
+                    text = { TimePicker(state = clockState) },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            dueAt = java.util.Calendar.getInstance().apply {
+                                timeInMillis = dueAt
+                                set(java.util.Calendar.HOUR_OF_DAY, clockState.hour)
+                                set(java.util.Calendar.MINUTE, clockState.minute)
+                                set(java.util.Calendar.SECOND, 0)
+                            }.timeInMillis
+                            showClockPicker = false
+                        }) { Text("Готово", color = Violet) }
+                    },
+                    dismissButton = { TextButton(onClick = { showClockPicker = false }) { Text("Отмена", color = Muted) } }
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun HomeScreen(taskCount: Int, onAssistant: () -> Unit, onSchedule: () -> Unit, onTasks: () -> Unit, onTools: () -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier.background(Brush.verticalGradient(listOf(Color(0xFF21183A), Color(0xFF11101A), Night))).padding(18.dp)) {
+    Column(modifier.background(Brush.verticalGradient(listOf(Color(0xFF1B2A42), Color(0xFF101A29), Night))).padding(18.dp)) {
         Spacer(Modifier.height(12.dp))
         Text("ТВОЁ ПРОСТРАНСТВО", color = Color(0xFFC6B4FF), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
         Text("Привет! Чем займёмся?", color = White, fontSize = 27.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 5.dp))
@@ -450,7 +476,7 @@ private fun HomeScreen(taskCount: Int, onAssistant: () -> Unit, onSchedule: () -
 
 @Composable
 private fun HomeTile(title: String, subtitle: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, color = Color(0xFF201C2D), shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 11.dp)) {
+    Surface(onClick = onClick, color = Color(0xFF1A2638), shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 11.dp)) {
         Column(Modifier.padding(17.dp)) {
             Text(title, color = White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Text(subtitle, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
@@ -465,7 +491,7 @@ private fun ScheduleScreen(value: String, onValueChange: (String) -> Unit, onSav
         Text("Вставь расписание или текст, которым поделились из MAX. Затем сохрани его или отправь Nexus на разбор.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 7.dp, bottom = 16.dp))
         OutlinedTextField(value = value, onValueChange = onValueChange, modifier = Modifier.fillMaxWidth().weight(1f), placeholder = { Text("Понедельник\\n08:30 Математика\\n09:20 Русский язык…") }, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = White, unfocusedTextColor = White, focusedBorderColor = Violet, unfocusedBorderColor = Color(0xFF514A60), cursorColor = Violet))
         Spacer(Modifier.height(12.dp))
-        Button(onClick = onSave, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF33264F))) { Text("Сохранить расписание") }
+        Button(onClick = onSave, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF263B5A))) { Text("Сохранить расписание") }
         Button(onClick = onAnalyze, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Violet)) { Text("Проанализировать с AI") }
     }
 }
@@ -493,7 +519,7 @@ private fun ToolsScreen(onCalculator: () -> Unit, onExplain: () -> Unit, onTest:
                                     "=" -> result = runCatching { basicCalculate(expression) }.fold({ it.toString() }, { "Ошибка" })
                                     else -> expression += when (key) { "×" -> "*"; "÷" -> "/"; "−" -> "-"; else -> key }
                                 }
-                            }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 12.dp), colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0xFF302844), contentColor = White)) { Text(key, fontSize = 18.sp) }
+                            }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 12.dp), colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0xFF293B56), contentColor = White)) { Text(key, fontSize = 18.sp) }
                         }
                     }
                 }
@@ -606,8 +632,8 @@ private fun TasksScreen(
 private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String, imageDataUrls: List<String>): String {
     val connection = (URL("https://api.aijuju.rest/v1/chat/completions").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
-        connectTimeout = 15000
-        readTimeout = 60000
+        connectTimeout = 10000
+        readTimeout = 25000
         doOutput = true
         setRequestProperty("Authorization", "Bearer $apiKey")
         setRequestProperty("Content-Type", "application/json")
@@ -623,7 +649,7 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String,
             }
         }
         chat.put(JSONObject().put("role", "user").put("content", userContent))
-        val body = JSONObject().put("model", "deepseek-v4.1-flash-1017").put("messages", chat).put("temperature", 0.6)
+        val body = JSONObject().put("model", "deepseek-v4.1-flash-1017").put("messages", chat).put("temperature", 0.4).put("max_tokens", 700)
         connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
@@ -638,14 +664,21 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String,
 }
 
 private fun encodeImage(context: Context, uri: Uri): String {
-    val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         ?: error("Не удалось открыть изображение.")
-    val scaled = if (bitmap.width > 1280 || bitmap.height > 1280) {
-        val ratio = minOf(1280f / bitmap.width, 1280f / bitmap.height)
-        Bitmap.createScaledBitmap(bitmap, (bitmap.width * ratio).toInt().coerceAtLeast(1), (bitmap.height * ratio).toInt().coerceAtLeast(1), true)
-    } else bitmap
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error("Не удалось прочитать изображение.")
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= 1280 && bounds.outHeight / (sample * 2) >= 1280) sample *= 2
+    val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.RGB_565 }
+    val decoded = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        ?: error("Не удалось открыть изображение.")
+    val ratio = minOf(1f, 1280f / maxOf(decoded.width, decoded.height))
+    val scaled = if (ratio < 1f) Bitmap.createScaledBitmap(decoded, (decoded.width * ratio).toInt().coerceAtLeast(1), (decoded.height * ratio).toInt().coerceAtLeast(1), true) else decoded
     val output = ByteArrayOutputStream()
-    scaled.compress(Bitmap.CompressFormat.JPEG, 82, output)
+    scaled.compress(Bitmap.CompressFormat.JPEG, 68, output)
+    if (scaled !== decoded) scaled.recycle()
+    decoded.recycle()
     return "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
 }
 
@@ -683,6 +716,12 @@ private fun saveTasks(context: Context, tasks: List<NexusTask>) {
     val array = JSONArray()
     tasks.forEach { array.put(JSONObject().put("id", it.id).put("title", it.title).put("due", it.due).put("dueAt", it.dueAt).put("done", it.done)) }
     context.getSharedPreferences("nexus_tasks", Context.MODE_PRIVATE).edit().putString("items", array.toString()).apply()
+    refreshNexusWidgets(context)
+}
+
+private fun saveSchedule(context: Context, text: String) {
+    context.getSharedPreferences("nexus_schedule", Context.MODE_PRIVATE).edit().putString("text", text).apply()
+    refreshNexusWidgets(context)
 }
 
 private fun loadTasks(context: Context): List<NexusTask> = runCatching {

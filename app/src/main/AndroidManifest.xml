@@ -9,6 +9,14 @@
         android:roundIcon="@drawable/ic_nexus"
         android:supportsRtl="true"
         android:theme="@style/Theme.Nexus">
+        <receiver android:name=".NexusTasksWidgetReceiver" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/nexus_tasks_widget_info" />
+        </receiver>
+        <receiver android:name=".NexusScheduleWidgetReceiver" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/nexus_schedule_widget_info" />
+        </receiver>
         <activity
             android:name=".MainActivity"
             android:exported="true">
