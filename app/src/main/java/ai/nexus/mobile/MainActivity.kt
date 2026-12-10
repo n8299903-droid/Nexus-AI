@@ -85,7 +85,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
     var draft by remember { mutableStateOf("") }
     val sharedText = remember { if (launchIntent?.action == Intent.ACTION_SEND) launchIntent.getStringExtra(Intent.EXTRA_TEXT).orEmpty() else "" }
     val sharedImage = remember { if (launchIntent?.action == Intent.ACTION_SEND) launchIntent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) else null }
-    var attachedPhoto by remember { mutableStateOf<Uri?>(sharedImage) }
+    val attachedPhotos = remember { mutableStateListOf<Uri>().apply { if (sharedImage != null) add(sharedImage) } }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var tab by remember { mutableIntStateOf(if (sharedImage != null) 1 else if (sharedText.isNotBlank()) 2 else 0) }
@@ -96,9 +96,13 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        attachedPhoto = uri
-        if (uri != null) { tab = 0; error = null }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        val room = (10 - attachedPhotos.size).coerceAtLeast(0)
+        attachedPhotos.addAll(uris.take(room))
+        if (uris.isNotEmpty()) {
+            tab = 1
+            error = if (uris.size > room) "Можно прикрепить максимум 10 фото." else null
+        }
     }
     val voiceInput = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -203,10 +207,10 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                     }
 
                     error?.let { Text(it, color = Color(0xFFFF8B9A), fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp)) }
-                    if (attachedPhoto != null) {
+                    if (attachedPhotos.isNotEmpty()) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
-                            Text("Фото прикреплено", color = Color(0xFFC6B4FF), fontSize = 12.sp)
-                            TextButton(onClick = { attachedPhoto = null }) { Text("Убрать", color = Muted) }
+                            Text("Фото: ${attachedPhotos.size}/10", color = Color(0xFFC6B4FF), fontSize = 12.sp)
+                            TextButton(onClick = { attachedPhotos.clear() }) { Text("Убрать все", color = Muted) }
                         }
                     }
                     Row(
@@ -237,20 +241,20 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                             runCatching { voiceInput.launch(intent) }.onFailure { error = "Голосовой ввод недоступен на этом устройстве." }
                         }) { Icon(Icons.Default.Mic, contentDescription = "Голосовой ввод", tint = Violet) }
                         IconButton(
-                            enabled = !loading && (draft.isNotBlank() || attachedPhoto != null),
+                            enabled = !loading && (draft.isNotBlank() || attachedPhotos.isNotEmpty()),
                             onClick = {
-                                val prompt = draft.trim().ifBlank { "Проанализируй это изображение подробно." }
-                                val photo = attachedPhoto
+                                val prompt = draft.trim().ifBlank { "Проанализируй прикреплённые изображения подробно." }
+                                val photos = attachedPhotos.toList()
                                 if (apiKey.isBlank()) { showSettings = true; error = "Сначала добавь API-ключ в настройках."; return@IconButton }
                                 draft = ""
-                                attachedPhoto = null
+                                attachedPhotos.clear()
                                 error = null
-                                messages.add(ChatMessage(if (photo != null) "📷 $prompt" else prompt, true))
+                                messages.add(ChatMessage(if (photos.isNotEmpty()) "📷 ${photos.size} фото · $prompt" else prompt, true))
                                 saveMessages(context, messages)
                                 loading = true
                                 scope.launch {
                                     try {
-                                        val photoData = if (photo != null) withContext(Dispatchers.IO) { encodeImage(context, photo) } else null
+                                        val photoData = withContext(Dispatchers.IO) { photos.map { encodeImage(context, it) } }
                                         val history = messages.dropLast(1).takeLast(10).toList()
                                         val answer = withContext(Dispatchers.IO) { askNexus(apiKey, history, prompt, photoData) }
                                         messages.add(ChatMessage(answer, false))
@@ -294,7 +298,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                     modifier = Modifier.fillMaxSize().padding(padding)
                 )
             } else {
-                ToolsScreen(onCalculator = { tab = 4 }, onExplain = { tab = 1; draft = "Объясни простыми словами: " }, onTest = { tab = 1; draft = "Помоги подготовиться к контрольной. Сначала объясни тему, затем дай тренировочные задания: " })
+                ToolsScreen(onCalculator = { tab = 4 }, onExplain = { tab = 1; draft = "Объясни простыми словами: " }, onTest = { tab = 1; draft = "Ответ краткий и понятный: " })
             }
         }
 
@@ -547,7 +551,7 @@ private fun TasksScreen(
     }
 }
 
-private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String, imageDataUrl: String?): String {
+private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String, imageDataUrls: List<String>): String {
     val connection = (URL("https://api.aijuju.rest/v1/chat/completions").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         connectTimeout = 15000
@@ -560,9 +564,12 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String,
         val chat = JSONArray()
         chat.put(JSONObject().put("role", "system").put("content", "Ты Nexus AI, персональный учебный помощник. Отвечай кратко и понятно по-русски. В домашних заданиях строго следуй способу решения, формату и требованиям, которые задаёт пользователь; не подменяй их своим способом. Если пользователь просит объяснить, объясняй простыми словами и по шагам. Для контрольной помогай тренироваться и разбирать ошибки."))
         history.forEach { chat.put(JSONObject().put("role", if (it.fromUser) "user" else "assistant").put("content", it.text)) }
-        val userContent: Any = if (imageDataUrl == null) prompt else JSONArray()
-            .put(JSONObject().put("type", "text").put("text", prompt))
-            .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", imageDataUrl)))
+        val userContent: Any = if (imageDataUrls.isEmpty()) prompt else JSONArray().apply {
+            put(JSONObject().put("type", "text").put("text", prompt))
+            imageDataUrls.take(10).forEach { imageUrl ->
+                put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", imageUrl)))
+            }
+        }
         chat.put(JSONObject().put("role", "user").put("content", userContent))
         val body = JSONObject().put("model", "deepseek-v4.1-flash-1017").put("messages", chat).put("temperature", 0.6)
         connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
