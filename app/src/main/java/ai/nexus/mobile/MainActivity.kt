@@ -29,6 +29,10 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SmartToy
@@ -84,6 +88,7 @@ private fun NexusApp(context: Context) {
     var error by remember { mutableStateOf<String?>(null) }
     var tab by remember { mutableIntStateOf(0) }
     var showAddTask by remember { mutableStateOf(false) }
+    var scheduleText by remember { mutableStateOf(context.getSharedPreferences("nexus_schedule", Context.MODE_PRIVATE).getString("text", "") ?: "") }
     val messages = remember { mutableStateListOf<ChatMessage>().apply { addAll(loadMessages(context)) } }
     val tasks = remember { mutableStateListOf<NexusTask>().apply { addAll(loadTasks(context)) } }
     val scope = rememberCoroutineScope()
@@ -138,22 +143,25 @@ private fun NexusApp(context: Context) {
             },
             bottomBar = {
                 NavigationBar(containerColor = Panel, contentColor = White) {
-                    NavigationBarItem(
-                        selected = tab == 0, onClick = { tab = 0 },
-                        icon = { Icon(Icons.Default.SmartToy, contentDescription = null) },
-                        label = { Text("Ассистент") },
-                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Violet, selectedTextColor = Violet, indicatorColor = Color(0xFF30234C))
-                    )
-                    NavigationBarItem(
-                        selected = tab == 1, onClick = { tab = 1 },
-                        icon = { Icon(Icons.Default.CalendarMonth, contentDescription = null) },
-                        label = { Text("Задачи") },
-                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Violet, selectedTextColor = Violet, indicatorColor = Color(0xFF30234C))
-                    )
+                    val navColors = NavigationBarItemDefaults.colors(selectedIconColor = Violet, selectedTextColor = Violet, indicatorColor = Color(0xFF30234C))
+                    NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Default.Home, null) }, label = { Text("Главная") }, colors = navColors)
+                    NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Default.SmartToy, null) }, label = { Text("Чат") }, colors = navColors)
+                    NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Default.CalendarMonth, null) }, label = { Text("Расписание") }, colors = navColors)
+                    NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Icon(Icons.Default.Check, null) }, label = { Text("Задачи") }, colors = navColors)
+                    NavigationBarItem(selected = tab == 4, onClick = { tab = 4 }, icon = { Icon(Icons.Default.Calculate, null) }, label = { Text("Ещё") }, colors = navColors)
                 }
             }
         ) { padding ->
             if (tab == 0) {
+                HomeScreen(
+                    taskCount = tasks.count { !it.done },
+                    onAssistant = { tab = 1 },
+                    onSchedule = { tab = 2 },
+                    onTasks = { tab = 3 },
+                    onTools = { tab = 4 },
+                    modifier = Modifier.fillMaxSize().padding(padding)
+                )
+            } else if (tab == 1) {
                 Column(
                     Modifier.fillMaxSize().padding(padding)
                         .background(Brush.verticalGradient(listOf(Color(0xFF171126), Night, Night)))
@@ -253,7 +261,22 @@ private fun NexusApp(context: Context) {
                         ) { Icon(Icons.Default.Send, contentDescription = "Отправить", tint = if (loading) Muted else Violet) }
                     }
                 }
-            } else {
+            } else if (tab == 2) {
+                ScheduleScreen(
+                    value = scheduleText,
+                    onValueChange = { scheduleText = it },
+                    onSave = { context.getSharedPreferences("nexus_schedule", Context.MODE_PRIVATE).edit().putString("text", scheduleText).apply() },
+                    onAnalyze = {
+                        val text = scheduleText.trim()
+                        if (text.isNotBlank() && apiKey.isNotBlank()) {
+                            tab = 1
+                            val prompt = "Проанализируй моё школьное расписание. Выдели дни, уроки и время, оформи кратко и понятно. Если данных не хватает, укажи это.\\n\\n$text"
+                            draft = prompt
+                        } else if (apiKey.isBlank()) { showSettings = true; error = "Сначала добавь API-ключ в настройках." }
+                    },
+                    modifier = Modifier.fillMaxSize().padding(padding)
+                )
+            } else if (tab == 3) {
                 TasksScreen(
                     tasks = tasks,
                     onAdd = { showAddTask = true },
@@ -268,6 +291,8 @@ private fun NexusApp(context: Context) {
                     },
                     modifier = Modifier.fillMaxSize().padding(padding)
                 )
+            } else {
+                ToolsScreen(onCalculator = { tab = 4 }, onExplain = { tab = 1; draft = "Объясни простыми словами: " }, onTest = { tab = 1; draft = "Помоги подготовиться к контрольной. Сначала объясни тему, затем дай тренировочные задания: " })
             }
         }
 
@@ -347,6 +372,95 @@ private fun NexusApp(context: Context) {
             )
         }
     }
+}
+
+@Composable
+private fun HomeScreen(taskCount: Int, onAssistant: () -> Unit, onSchedule: () -> Unit, onTasks: () -> Unit, onTools: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.background(Brush.verticalGradient(listOf(Color(0xFF21183A), Color(0xFF11101A), Night))).padding(18.dp)) {
+        Spacer(Modifier.height(12.dp))
+        Text("ТВОЁ ПРОСТРАНСТВО", color = Color(0xFFC6B4FF), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+        Text("Привет! Чем займёмся?", color = White, fontSize = 27.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 5.dp))
+        Text("Учёба, планы и помощник в одном месте.", color = Muted, fontSize = 13.sp)
+        Spacer(Modifier.height(22.dp))
+        HomeTile("✦  AI-помощник", "Задать вопрос, отправить фото или голос", onAssistant)
+        HomeTile("▦  Моё расписание", "Уроки на день и разбор расписания", onSchedule)
+        HomeTile("✓  Задачи", "$taskCount активных задач · добавить и отметить", onTasks)
+        HomeTile("⌗  Инструменты", "Калькулятор, объяснение и контрольная", onTools)
+        Spacer(Modifier.weight(1f))
+        Text("NEXUS AI  •  ТВОЙ УЧЕБНЫЙ ЦЕНТР", color = Color(0xFF777184), fontSize = 9.sp, letterSpacing = 1.2.sp)
+    }
+}
+
+@Composable
+private fun HomeTile(title: String, subtitle: String, onClick: () -> Unit) {
+    Surface(onClick = onClick, color = Color(0xFF201C2D), shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 11.dp)) {
+        Column(Modifier.padding(17.dp)) {
+            Text(title, color = White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
+        }
+    }
+}
+
+@Composable
+private fun ScheduleScreen(value: String, onValueChange: (String) -> Unit, onSave: () -> Unit, onAnalyze: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.background(Night).padding(18.dp)) {
+        Text("Моё расписание", color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("Вставь расписание или текст, которым поделились из MAX. Затем сохрани его или отправь Nexus на разбор.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 7.dp, bottom = 16.dp))
+        OutlinedTextField(value = value, onValueChange = onValueChange, modifier = Modifier.fillMaxWidth().weight(1f), placeholder = { Text("Понедельник\\n08:30 Математика\\n09:20 Русский язык…") }, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = White, unfocusedTextColor = White, focusedBorderColor = Violet, unfocusedBorderColor = Color(0xFF514A60), cursorColor = Violet))
+        Spacer(Modifier.height(12.dp))
+        Button(onClick = onSave, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF33264F))) { Text("Сохранить расписание") }
+        Button(onClick = onAnalyze, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Violet)) { Text("Проанализировать с AI") }
+    }
+}
+
+@Composable
+private fun ToolsScreen(onCalculator: () -> Unit, onExplain: () -> Unit, onTest: () -> Unit) {
+    var expression by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf("") }
+    val keys = listOf("7","8","9","÷","4","5","6","×","1","2","3","−","0",".","C","+")
+    Column(Modifier.fillMaxSize().background(Night).padding(16.dp)) {
+        Text("Инструменты", color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("Быстрые помощники для учёбы", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
+        Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                Text("Калькулятор", color = White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text(expression.ifBlank { "0" }, color = White, fontSize = 27.sp, modifier = Modifier.fillMaxWidth().padding(top = 15.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                Text(result, color = Violet, fontSize = 18.sp, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                Spacer(Modifier.height(10.dp))
+                for (row in keys.chunked(4)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 7.dp)) {
+                        row.forEach { key ->
+                            FilledTonalButton(onClick = {
+                                when (key) {
+                                    "C" -> { expression = ""; result = "" }
+                                    "=" -> result = runCatching { basicCalculate(expression) }.fold({ it.toString() }, { "Ошибка" })
+                                    else -> expression += when (key) { "×" -> "*"; "÷" -> "/"; "−" -> "-"; else -> key }
+                                }
+                            }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 12.dp), colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0xFF302844), contentColor = White)) { Text(key, fontSize = 18.sp) }
+                        }
+                    }
+                }
+                Button(onClick = { result = runCatching { basicCalculate(expression) }.fold({ it.toString() }, { "Ошибка" }) }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Violet)) { Text("Вычислить =") }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        HomeTile("Объясни тему", "Разберём непонятное простыми словами", onExplain)
+        HomeTile("Контрольная", "Подготовка и тренировочные задания", onTest)
+    }
+}
+
+private fun basicCalculate(source: String): Double {
+    val tokens = Regex("\\d+(?:\\.\\d+)?|[()+\\-*/]").findAll(source.replace(" ", "")).map { it.value }.toList()
+    require(tokens.joinToString("") == source.replace(" ", "") && tokens.isNotEmpty())
+    var i = 0
+    fun factor(): Double {
+        if (i < tokens.size && tokens[i] == "-") { i++; return -factor() }
+        if (i < tokens.size && tokens[i] == "(") { i++; val v = expression(); require(tokens.getOrNull(i) == ")"); i++; return v }
+        return tokens.getOrNull(i++)?.toDoubleOrNull() ?: error("number")
+    }
+    fun term(): Double { var v = factor(); while (i < tokens.size && tokens[i] in listOf("*","/")) { val op=tokens[i++]; val b=factor(); v=if(op=="*") v*b else v/b }; return v }
+    fun expression(): Double { var v=term(); while (i < tokens.size && tokens[i] in listOf("+","-")) { val op=tokens[i++]; val b=term(); v=if(op=="+") v+b else v-b }; return v }
+    val answer = expression(); require(i == tokens.size); return answer
 }
 
 @Composable
