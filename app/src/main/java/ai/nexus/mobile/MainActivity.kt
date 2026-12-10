@@ -291,15 +291,27 @@ private fun NexusApp(context: Context) {
                                 cursorColor = Violet
                             )
                         )
-                        Text("Ключ шифруется Android Keystore и хранится только на устройстве.", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
+                        Text(
+                            if (apiKey.isNotBlank()) "✓ Ключ уже сохранён на устройстве. После перезапуска вводить его не нужно."
+                            else "После сохранения ключ будет зашифрован Android Keystore и останется на устройстве.",
+                            color = if (apiKey.isNotBlank()) Color(0xFF9BE7B0) else Muted,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
                     }
                 },
                 confirmButton = {
                     Button(
                         onClick = {
-                            apiKey = keyDraft.trim()
-                            SecureKeyStore.save(context, apiKey)
-                            showSettings = false
+                            val newKey = keyDraft.trim()
+                            val saved = runCatching { SecureKeyStore.save(context, newKey) }.getOrDefault(false)
+                            if (saved) {
+                                apiKey = newKey
+                                error = null
+                                showSettings = false
+                            } else {
+                                error = "Не удалось сохранить API-ключ. Попробуй ещё раз."
+                            }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Violet)
                     ) { Text("Сохранить") }
@@ -469,15 +481,17 @@ private object SecureKeyStore {
     private const val VALUE = "api_key"
     private const val ALIAS = "nexus_api_key_v1"
 
-    fun save(context: Context, value: String) {
+    fun save(context: Context, value: String): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (value.isBlank()) {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(VALUE).apply()
-            return
+            return prefs.edit().remove(VALUE).commit()
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val encrypted = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(VALUE, Base64.encodeToString(encrypted, Base64.NO_WRAP)).apply()
+        return prefs.edit()
+            .putString(VALUE, Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            .commit()
     }
 
     fun load(context: Context): String {
