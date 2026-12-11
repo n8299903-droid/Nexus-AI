@@ -866,7 +866,7 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String,
         val userContent: Any = if (imageDataUrls.isEmpty()) prompt else JSONArray().apply {
             put(JSONObject().put("type", "text").put("text", prompt))
             imageDataUrls.take(10).forEach { imageUrl ->
-                put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", imageUrl)))
+                put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", imageUrl).put("detail", "high")))
             }
         }
         chat.put(JSONObject().put("role", "user").put("content", userContent))
@@ -879,8 +879,27 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String,
             val detail = runCatching { JSONObject(response).optJSONObject("error")?.optString("message") }.getOrNull()
             throw IllegalStateException("Ошибка API HTTP $code: ${detail?.takeIf { it.isNotBlank() } ?: response.take(350)}")
         }
-        val content = JSONObject(response).getJSONArray("choices").getJSONObject(0).getJSONObject("message").get("content")
-        return if (content is String) content.trim() else content.toString()
+        val root = JSONObject(response)
+        val choices = root.optJSONArray("choices")
+            ?: throw IllegalStateException("Сервер вернул ответ без choices: ${response.take(300)}")
+        if (choices.length() == 0) throw IllegalStateException("Модель вернула пустой список ответов.")
+        val choice = choices.optJSONObject(0) ?: throw IllegalStateException("Сервер вернул некорректный ответ модели.")
+        val message = choice.optJSONObject("message") ?: throw IllegalStateException("В ответе сервера отсутствует message.")
+        val content = message.opt("content")
+        val answer = when (content) {
+            is String -> content.trim()
+            is JSONArray -> (0 until content.length()).mapNotNull { index ->
+                val part = content.optJSONObject(index)
+                part?.optString("text")?.takeIf { it.isNotBlank() }
+            }.joinToString("\n").trim()
+            else -> ""
+        }
+        if (answer.isNotBlank() && answer != "null") return answer
+        val reasoning = message.optString("reasoning_content").takeIf { it.isNotBlank() && it != "null" }
+        if (reasoning != null) return reasoning
+        val finishReason = choice.optString("finish_reason", "не указан")
+        val refusal = message.optString("refusal").takeIf { it.isNotBlank() && it != "null" }
+        throw IllegalStateException(refusal ?: "Модель вернула пустой ответ (content=null, finish_reason=$finishReason). Фото отправлено, но провайдер не вернул результат анализа. Проверь поддержку изображений у выбранной модели.")
     } finally { connection.disconnect() }
 }
 
