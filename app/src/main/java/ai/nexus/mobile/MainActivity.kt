@@ -853,8 +853,8 @@ private fun TasksScreen(
 private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String, imageDataUrls: List<String>): String {
     val connection = (URL("https://api.aijuju.rest/v1/chat/completions").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
-        connectTimeout = 10000
-        readTimeout = 60000
+        connectTimeout = 20000
+        readTimeout = 180000
         doOutput = true
         setRequestProperty("Authorization", "Bearer $apiKey")
         setRequestProperty("Content-Type", "application/json")
