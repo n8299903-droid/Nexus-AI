@@ -7,6 +7,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.content.Context
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.widget.Toast
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -293,13 +296,25 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                                         if (msg.fromUser) {
                                         Text(msg.text, Modifier.padding(14.dp), color = White, fontSize = 14.sp, lineHeight = 20.sp)
                                     } else {
-                                        Text(
-                                            msg.text,
-                                            Modifier.padding(14.dp).heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-                                            color = White,
-                                            fontSize = 14.sp,
-                                            lineHeight = 20.sp
-                                        )
+                                        Column(Modifier.padding(14.dp)) {
+                                            Text(
+                                                msg.text,
+                                                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                                                color = White,
+                                                fontSize = 14.sp,
+                                                lineHeight = 20.sp
+                                            )
+                                            TextButton(
+                                                onClick = {
+                                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                    clipboard.setPrimaryClip(ClipData.newPlainText("Nexus AI", msg.text))
+                                                    Toast.makeText(context, "Ответ скопирован", Toast.LENGTH_SHORT).show()
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                            ) {
+                                                Text("Копировать ответ", color = Violet, fontSize = 11.sp)
+                                            }
+                                        }
                                     }
                                     }
                                 }
@@ -768,7 +783,7 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String,
     val connection = (URL("https://api.aijuju.rest/v1/chat/completions").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         connectTimeout = 10000
-        readTimeout = 25000
+        readTimeout = 60000
         doOutput = true
         setRequestProperty("Authorization", "Bearer $apiKey")
         setRequestProperty("Content-Type", "application/json")
@@ -784,7 +799,7 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String,
             }
         }
         chat.put(JSONObject().put("role", "user").put("content", userContent))
-        val body = JSONObject().put("model", "deepseek-v4.1-flash-1017").put("messages", chat).put("temperature", 0.4).put("max_tokens", 700)
+        val body = JSONObject().put("model", "deepseek-v4.1-flash-1017").put("messages", chat).put("temperature", 0.4).put("max_tokens", 1800)
         connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
