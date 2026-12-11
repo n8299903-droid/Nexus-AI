@@ -12,6 +12,7 @@ import android.content.ClipboardManager
 import android.widget.Toast
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Bundle
 import android.speech.RecognizerIntent
@@ -120,8 +121,8 @@ class TaskReminderWorker(context: Context, params: WorkerParameters) : Coroutine
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(android.app.NotificationChannel(channel, "Напоминания о задачах", android.app.NotificationManager.IMPORTANCE_HIGH))
         val notification = NotificationCompat.Builder(applicationContext, channel)
-            .setSmallIcon(R.drawable.ic_nexus).setContentTitle("Пора выполнить задачу")
-            .setContentText(title).setStyle(NotificationCompat.BigTextStyle().bigText("Срок задачи наступил: $title"))
+            .setSmallIcon(R.drawable.ic_nexus).setContentTitle("Через 10 минут задача")
+            .setContentText("Подготовься: $title").setStyle(NotificationCompat.BigTextStyle().bigText("Через 10 минут начнётся задача. Подготовься: $title"))
             .setPriority(NotificationCompat.PRIORITY_HIGH).setAutoCancel(true).build()
         return try { NotificationManagerCompat.from(applicationContext).notify((taskId % Int.MAX_VALUE).toInt(), notification); Result.success() } catch (_: SecurityException) { Result.success() }
     }
@@ -179,6 +180,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
     }
     val messages = remember { mutableStateListOf<ChatMessage>().apply { addAll(loadMessages(context)) } }
     val tasks = remember { mutableStateListOf<NexusTask>().apply { addAll(loadTasks(context)) } }
+    LaunchedEffect(Unit) { tasks.filter { !it.done && it.dueAt > System.currentTimeMillis() }.forEach { scheduleTaskReminder(context, it) } }
     val scope = rememberCoroutineScope()
     LaunchedEffect(sharedText) {
         if (sharedText.isNotBlank()) saveSchedule(context, sharedText)
@@ -456,11 +458,16 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                     onAdd = { showAddTask = true },
                     onToggle = { task ->
                         val index = tasks.indexOfFirst { it.id == task.id }
-                        if (index >= 0) tasks[index] = task.copy(done = !task.done)
+                        if (index >= 0) {
+                            val updated = task.copy(done = !task.done)
+                            tasks[index] = updated
+                            if (updated.done) WorkManager.getInstance(context).cancelUniqueWork("task_${task.id}") else scheduleTaskReminder(context, updated)
+                        }
                         saveTasks(context, tasks)
                     },
                     onDelete = { task ->
                         tasks.removeAll { it.id == task.id }
+                        WorkManager.getInstance(context).cancelUniqueWork("task_${task.id}")
                         saveTasks(context, tasks)
                     },
                     modifier = Modifier.fillMaxSize().padding(padding)
@@ -878,21 +885,30 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String,
 }
 
 private fun encodeImage(context: Context, uri: Uri): String {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        ?: error("Не удалось открыть изображение.")
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error("Не удалось прочитать изображение.")
-    var sample = 1
-    while (bounds.outWidth / (sample * 2) >= 1280 && bounds.outHeight / (sample * 2) >= 1280) sample *= 2
-    val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.RGB_565 }
-    val decoded = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
-        ?: error("Не удалось открыть изображение.")
-    val ratio = minOf(1f, 1280f / maxOf(decoded.width, decoded.height))
-    val scaled = if (ratio < 1f) Bitmap.createScaledBitmap(decoded, (decoded.width * ratio).toInt().coerceAtLeast(1), (decoded.height * ratio).toInt().coerceAtLeast(1), true) else decoded
+    val bitmap = if (Build.VERSION.SDK_INT >= 28) {
+        val source = ImageDecoder.createSource(context.contentResolver, uri)
+        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            val width = info.size.width
+            val height = info.size.height
+            if (width <= 0 || height <= 0) throw IllegalArgumentException("Изображение пустое или повреждено.")
+            val ratio = minOf(1f, 1280f / maxOf(width, height))
+            decoder.setTargetSize((width * ratio).toInt().coerceAtLeast(1), (height * ratio).toInt().coerceAtLeast(1))
+        }
+    } else {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            ?: throw IllegalStateException("Android не смог получить доступ к файлу изображения.")
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IllegalArgumentException("Формат изображения не поддерживается или файл повреждён.")
+        var sample = 1
+        while (maxOf(bounds.outWidth / (sample * 2), bounds.outHeight / (sample * 2)) >= 1280) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.RGB_565 }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+            ?: throw IllegalStateException("Не удалось повторно прочитать изображение из галереи.")
+    }
     val output = ByteArrayOutputStream()
-    scaled.compress(Bitmap.CompressFormat.JPEG, 68, output)
-    if (scaled !== decoded) scaled.recycle()
-    decoded.recycle()
+    bitmap.compress(Bitmap.CompressFormat.JPEG, 75, output)
+    bitmap.recycle()
+    if (output.size() == 0) throw IllegalStateException("Не удалось подготовить изображение для отправки.")
     return "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
 }
 
@@ -912,8 +928,9 @@ private fun loadMessages(context: Context): List<ChatMessage> = runCatching {
 }.getOrDefault(emptyList())
 
 private fun scheduleTaskReminder(context: Context, task: NexusTask) {
+    val reminderAt = task.dueAt - TimeUnit.MINUTES.toMillis(10)
     val request = OneTimeWorkRequestBuilder<TaskReminderWorker>()
-        .setInitialDelay((task.dueAt - System.currentTimeMillis()).coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+        .setInitialDelay((reminderAt - System.currentTimeMillis()).coerceAtLeast(0L), TimeUnit.MILLISECONDS)
         .setInputData(workDataOf("task_id" to task.id, "task_title" to task.title)).build()
     WorkManager.getInstance(context).enqueueUniqueWork("task_${task.id}", ExistingWorkPolicy.REPLACE, request)
 }
