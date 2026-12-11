@@ -19,6 +19,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -206,7 +213,22 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                 }
             }
         ) { padding ->
-            if (tab == 0) {
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = {
+                    val forward = targetState > initialState
+                    (slideInHorizontally(
+                        initialOffsetX = { width -> if (forward) width else -width },
+                        animationSpec = tween(260)
+                    ) + fadeIn(animationSpec = tween(220))) togetherWith
+                        (slideOutHorizontally(
+                            targetOffsetX = { width -> if (forward) -width else width },
+                            animationSpec = tween(180)
+                        ) + fadeOut(animationSpec = tween(160)))
+                },
+                label = "Nexus screen transition"
+            ) { page ->
+            if (page == 0) {
                 HomeScreen(
                     taskCount = tasks.count { !it.done },
                     onAssistant = { tab = 1 },
@@ -215,7 +237,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                     onCalculator = { tab = 4 },
                     modifier = Modifier.fillMaxSize().padding(padding)
                 )
-            } else if (tab == 1) {
+            } else if (page == 1) {
                 Column(
                     Modifier.fillMaxSize().padding(padding)
                         .background(Brush.verticalGradient(listOf(Color(0xFF16243A), Color(0xFF0D1522), Night)))
@@ -345,7 +367,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                         ) { Icon(Icons.Default.Send, contentDescription = "Отправить", tint = if (loading) Muted else Violet) }
                     }
                 }
-            } else if (tab == 2) {
+            } else if (page == 2) {
                 ScheduleScreen(
                     value = scheduleText,
                     onValueChange = { scheduleText = it },
@@ -360,7 +382,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                     },
                     modifier = Modifier.fillMaxSize().padding(padding)
                 )
-            } else if (tab == 3) {
+            } else if (page == 3) {
                 TasksScreen(
                     tasks = tasks,
                     onAdd = { showAddTask = true },
@@ -377,6 +399,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                 )
             } else {
                 CalculatorScreen()
+            }
             }
         }
 
