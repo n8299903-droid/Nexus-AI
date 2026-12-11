@@ -161,6 +161,16 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
             error = if (uris.size > room) "Можно прикрепить максимум 10 фото." else null
         }
     }
+    val schedulePhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        if (uris.isNotEmpty()) {
+            attachedPhotos.clear()
+            attachedPhotos.addAll(uris.take(10))
+            draft = "Распознай школьное расписание на фото. Раздели его по дням недели. Для каждого урока укажи время начала и окончания, название предмета и кабинет, если он виден. Верни результат аккуратным текстом, пригодным для сохранения в расписании. Не выдумывай нечитаемые данные, помечай их как неразборчивые."
+            tab = 1
+            error = if (uris.size > 10) "Для распознавания можно выбрать максимум 10 фото." else null
+        }
+    }
+
     val voiceInput = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (!spoken.isNullOrBlank()) draft = listOf(draft, spoken).filter { it.isNotBlank() }.joinToString(" ")
@@ -398,6 +408,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                     value = scheduleText,
                     onValueChange = { scheduleText = it },
                     onSave = { saveSchedule(context, scheduleText) },
+                    onPhotoImport = { schedulePhotoPicker.launch("image/*") },
                     onAnalyze = {
                         val text = scheduleText.trim()
                         if (text.isNotBlank() && apiKey.isNotBlank()) {
@@ -631,12 +642,13 @@ private fun HomeActionCard(
 }
 
 @Composable
-private fun ScheduleScreen(value: String, onValueChange: (String) -> Unit, onSave: () -> Unit, onAnalyze: () -> Unit, modifier: Modifier = Modifier) {
+private fun ScheduleScreen(value: String, onValueChange: (String) -> Unit, onSave: () -> Unit, onPhotoImport: () -> Unit, onAnalyze: () -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.background(Night).padding(18.dp)) {
         Text("Моё расписание", color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
         Text("Вставь расписание или текст, которым поделились из MAX. Затем сохрани его или отправь Nexus на разбор.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 7.dp, bottom = 16.dp))
         OutlinedTextField(value = value, onValueChange = onValueChange, modifier = Modifier.fillMaxWidth().weight(1f), placeholder = { Text("Понедельник\\n08:30 Математика\\n09:20 Русский язык…") }, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = White, unfocusedTextColor = White, focusedBorderColor = Violet, unfocusedBorderColor = Color(0xFF514A60), cursorColor = Violet))
         Spacer(Modifier.height(12.dp))
+        OutlinedButton(onClick = onPhotoImport, modifier = Modifier.fillMaxWidth()) { Text("Распознать расписание по фото") }
         Button(onClick = onSave, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF263B5A))) { Text("Сохранить расписание") }
         Button(onClick = onAnalyze, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Violet)) { Text("Проанализировать с AI") }
     }
