@@ -18,6 +18,7 @@ import android.speech.RecognizerIntent
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.text.Html
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -95,10 +96,19 @@ private val Muted = Color(0xFFA8B3C5)
 private val White = Color(0xFFF3F6FC)
 
 class MainActivity : ComponentActivity() {
+    private var currentShareIntent by mutableStateOf<Intent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        currentShareIntent = intent
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7001)
-        setContent { NexusApp(this, intent) }
+        setContent { NexusApp(this, currentShareIntent) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        currentShareIntent = intent
     }
 }
 
@@ -127,24 +137,46 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
     var showSettings by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     var chatMode by remember { mutableStateOf("Обычный") }
-    val sharedText = remember {
+    val sharedText = remember(launchIntent) {
         if (launchIntent?.action == Intent.ACTION_SEND || launchIntent?.action == Intent.ACTION_SEND_MULTIPLE) {
-            launchIntent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
-                .ifBlank { launchIntent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty() }
+            val plain = launchIntent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+            val clip = launchIntent.clipData?.let { data -> (0 until data.itemCount).mapNotNull { data.getItemAt(it).text?.toString() }.joinToString("\n") }.orEmpty()
+            val html = launchIntent.getStringExtra(Intent.EXTRA_HTML_TEXT)?.let {
+                if (Build.VERSION.SDK_INT >= 24) Html.fromHtml(it, Html.FROM_HTML_MODE_COMPACT).toString() else Html.fromHtml(it).toString()
+            }.orEmpty()
+            plain.ifBlank { clip }.ifBlank { html }.ifBlank { launchIntent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty() }.trim()
         } else ""
     }
-    val sharedImage = remember {
-        if (launchIntent?.action == Intent.ACTION_SEND) {
-            launchIntent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
-                ?: launchIntent.clipData?.getItemAt(0)?.uri
-        } else null
+    val sharedImages = remember(launchIntent) {
+        buildList {
+            if (launchIntent?.action == Intent.ACTION_SEND_MULTIPLE) {
+                launchIntent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { addAll(it) }
+            } else if (launchIntent?.action == Intent.ACTION_SEND) {
+                launchIntent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { add(it) }
+            }
+            launchIntent?.clipData?.let { clip -> for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { if (it !in this) add(it) } }
+        }.distinct()
     }
-    val attachedPhotos = remember { mutableStateListOf<Uri>().apply { if (sharedImage != null) add(sharedImage) } }
+    val attachedPhotos = remember { mutableStateListOf<Uri>() }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var tab by remember { mutableIntStateOf(if (sharedImage != null) 1 else if (sharedText.isNotBlank()) 2 else 0) }
+    var tab by remember { mutableIntStateOf(0) }
     var showAddTask by remember { mutableStateOf(false) }
-    var scheduleText by remember { mutableStateOf(sharedText.ifBlank { context.getSharedPreferences("nexus_schedule", Context.MODE_PRIVATE).getString("text", "") ?: "" }) }
+    var scheduleText by remember { mutableStateOf(context.getSharedPreferences("nexus_schedule", Context.MODE_PRIVATE).getString("text", "") ?: "") }
+    LaunchedEffect(launchIntent) {
+        if (launchIntent?.action == Intent.ACTION_SEND || launchIntent?.action == Intent.ACTION_SEND_MULTIPLE) {
+            if (sharedText.isNotBlank()) {
+                scheduleText = sharedText
+                saveSchedule(context, sharedText)
+                tab = 2
+            }
+            if (sharedImages.isNotEmpty()) {
+                attachedPhotos.clear()
+                attachedPhotos.addAll(sharedImages.take(10))
+                if (sharedText.isBlank()) tab = 1
+            }
+        }
+    }
     val messages = remember { mutableStateListOf<ChatMessage>().apply { addAll(loadMessages(context)) } }
     val tasks = remember { mutableStateListOf<NexusTask>().apply { addAll(loadTasks(context)) } }
     val scope = rememberCoroutineScope()
@@ -153,19 +185,25 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
     }
     val listState = rememberLazyListState()
 
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val room = (10 - attachedPhotos.size).coerceAtLeast(0)
-        attachedPhotos.addAll(uris.take(room))
+        uris.take(room).forEach { uri ->
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            attachedPhotos.add(uri)
+        }
         if (uris.isNotEmpty()) {
             tab = 1
             error = if (uris.size > room) "Можно прикрепить максимум 10 фото." else null
         }
     }
-    val schedulePhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+    val schedulePhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
             attachedPhotos.clear()
-            attachedPhotos.addAll(uris.take(10))
-            draft = "Распознай школьное расписание на фото. Раздели его по дням недели. Для каждого урока укажи время начала и окончания, название предмета и кабинет, если он виден. Верни результат аккуратным текстом, пригодным для сохранения в расписании. Не выдумывай нечитаемые данные, помечай их как неразборчивые."
+            uris.take(10).forEach { uri ->
+                runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                attachedPhotos.add(uri)
+            }
+            draft = "Распознай расписание ученика 7инж по фото. Раздели его по дням недели. Для каждого урока укажи время начала и окончания, название предмета и кабинет, если он виден. Сохрани все названия предметов точно как на фото. Не выдумывай нечитаемые данные, помечай их как неразборчивые. Верни результат аккуратным текстом, пригодным для сохранения в расписании."
             tab = 1
             error = if (uris.size > 10) "Для распознавания можно выбрать максимум 10 фото." else null
         }
@@ -229,15 +267,8 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
             AnimatedContent(
                 targetState = tab,
                 transitionSpec = {
-                    val forward = targetState > initialState
-                    (slideInHorizontally(
-                        initialOffsetX = { width -> if (forward) width else -width },
-                        animationSpec = tween(260)
-                    ) + fadeIn(animationSpec = tween(220))) togetherWith
-                        (slideOutHorizontally(
-                            targetOffsetX = { width -> if (forward) -width else width },
-                            animationSpec = tween(180)
-                        ) + fadeOut(animationSpec = tween(160)))
+                    fadeIn(animationSpec = tween(130)) togetherWith
+                        fadeOut(animationSpec = tween(90))
                 },
                 label = "Nexus screen transition"
             ) { page ->
@@ -289,7 +320,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                             }
                             Spacer(Modifier.height(18.dp))
                             SuggestionCard("✦  Объяснить сложную тему", "Разложу по полочкам простым языком") { draft = "Объясни простым языком: " }
-                            SuggestionCard("▧  Проанализировать фото", "Прикрепи изображение и задай вопрос") { photoPicker.launch("image/*") }
+                            SuggestionCard("▧  Проанализировать фото", "Прикрепи изображение и задай вопрос") { photoPicker.launch(arrayOf("image/*")) }
                             SuggestionCard("⌁  Составить план", "Разбей цель на понятные шаги") { draft = "Составь план: " }
                             Spacer(Modifier.height(12.dp))
                         }
@@ -408,7 +439,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                     value = scheduleText,
                     onValueChange = { scheduleText = it },
                     onSave = { saveSchedule(context, scheduleText) },
-                    onPhotoImport = { schedulePhotoPicker.launch("image/*") },
+                    onPhotoImport = { schedulePhotoPicker.launch(arrayOf("image/*")) },
                     onAnalyze = {
                         val text = scheduleText.trim()
                         if (text.isNotBlank() && apiKey.isNotBlank()) {
@@ -823,7 +854,7 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String,
     }
     try {
         val chat = JSONArray()
-        chat.put(JSONObject().put("role", "system").put("content", "Ты Nexus AI, персональный учебный помощник. Отвечай кратко и понятно по-русски. В домашних заданиях строго следуй способу решения, формату и требованиям, которые задаёт пользователь; не подменяй их своим способом. Если пользователь просит объяснить, объясняй простыми словами и по шагам. Для контрольной помогай тренироваться и разбирать ошибки."))
+        chat.put(JSONObject().put("role", "system").put("content", "Ты Nexus AI, персональный учебный помощник ученика 7 инженерного класса (7инж). Учитывай уровень программы 7 класса и инженерный уклон: математика, физика, информатика и логика. Отвечай кратко и понятно по-русски. В домашних заданиях строго следуй способу решения, формату и требованиям пользователя; не подменяй их своим способом. Если просят объяснить, объясняй простыми словами и по шагам. Не выдумывай данные с фотографий, если они неразборчивы, честно укажи это."))
         history.forEach { chat.put(JSONObject().put("role", if (it.fromUser) "user" else "assistant").put("content", it.text)) }
         val userContent: Any = if (imageDataUrls.isEmpty()) prompt else JSONArray().apply {
             put(JSONObject().put("type", "text").put("text", prompt))
