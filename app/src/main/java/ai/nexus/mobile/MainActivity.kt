@@ -266,18 +266,20 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                         )
                     }
                     if (messages.isEmpty()) {
-                        Spacer(Modifier.height(24.dp))
-                        Surface(color = Panel, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(20.dp)) {
-                                Text("Твой AI-центр", color = White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                                Text("Вопросы, фотографии, голос и планы на день в одном месте.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 7.dp))
+                        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                            Spacer(Modifier.height(24.dp))
+                            Surface(color = Panel, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(20.dp)) {
+                                    Text("Твой AI-центр", color = White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                                    Text("Вопросы, фотографии, голос и планы на день в одном месте.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 7.dp))
+                                }
                             }
+                            Spacer(Modifier.height(18.dp))
+                            SuggestionCard("✦  Объяснить сложную тему", "Разложу по полочкам простым языком") { draft = "Объясни простым языком: " }
+                            SuggestionCard("▧  Проанализировать фото", "Прикрепи изображение и задай вопрос") { photoPicker.launch("image/*") }
+                            SuggestionCard("⌁  Составить план", "Разбей цель на понятные шаги") { draft = "Составь план: " }
+                            Spacer(Modifier.height(12.dp))
                         }
-                        Spacer(Modifier.height(18.dp))
-                        SuggestionCard("✦  Объяснить сложную тему", "Разложу по полочкам простым языком") { draft = "Объясни простым языком: " }
-                        SuggestionCard("▧  Проанализировать фото", "Прикрепи изображение и задай вопрос") { photoPicker.launch("image/*") }
-                        SuggestionCard("⌁  Составить план", "Разбей цель на понятные шаги") { draft = "Составь план: " }
-                        Spacer(Modifier.weight(1f))
                     } else {
                         LazyColumn(
                             state = listState,
@@ -287,11 +289,9 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                         ) {
                             items(messages) { msg ->
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = if (msg.fromUser) Arrangement.End else Arrangement.Start) {
-                                    Surface(
-                                        color = if (msg.fromUser) Color(0xFF365B9D) else Panel,
-                                        shape = RoundedCornerShape(18.dp),
-                                        modifier = Modifier.widthIn(max = 330.dp)
-                                    ) { Text(msg.text, Modifier.padding(14.dp), color = White, fontSize = 14.sp, lineHeight = 20.sp) }
+                                    Surface(color = if (msg.fromUser) Color(0xFF365B9D) else Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.widthIn(max = 330.dp)) {
+                                        Text(msg.text, Modifier.padding(14.dp), color = White, fontSize = 14.sp, lineHeight = 20.sp)
+                                    }
                                 }
                             }
                             if (loading) item { Text("Nexus думает…", color = Violet, fontSize = 13.sp) }
@@ -333,6 +333,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                             runCatching { voiceInput.launch(intent) }.onFailure { error = "Голосовой ввод недоступен на этом устройстве." }
                         }) { Icon(Icons.Default.Mic, contentDescription = "Голосовой ввод", tint = Violet) }
                         IconButton(
+                            modifier = Modifier.size(48.dp).background(if (!loading && (draft.isNotBlank() || attachedPhotos.isNotEmpty())) Violet else Color(0xFF343B4B), CircleShape),
                             enabled = !loading && (draft.isNotBlank() || attachedPhotos.isNotEmpty()),
                             onClick = {
                                 val rawPrompt = draft.trim().ifBlank { "Проанализируй прикреплённые изображения подробно." }
@@ -364,7 +365,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                                     } finally { loading = false }
                                 }
                             }
-                        ) { Icon(Icons.Default.Send, contentDescription = "Отправить", tint = if (loading) Muted else Violet) }
+                        ) { Icon(Icons.Default.Send, contentDescription = "Отправить", tint = White) }
                     }
                 }
             } else if (page == 2) {
