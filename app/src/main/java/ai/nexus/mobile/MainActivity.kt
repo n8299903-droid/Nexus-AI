@@ -138,6 +138,9 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
     val messages = remember { mutableStateListOf<ChatMessage>().apply { addAll(loadMessages(context)) } }
     val tasks = remember { mutableStateListOf<NexusTask>().apply { addAll(loadTasks(context)) } }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(sharedText) {
+        if (sharedText.isNotBlank()) saveSchedule(context, sharedText)
+    }
     val listState = rememberLazyListState()
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
