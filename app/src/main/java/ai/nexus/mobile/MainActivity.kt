@@ -67,6 +67,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.SocketTimeoutException
@@ -421,7 +423,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                                 loading = true
                                 scope.launch {
                                     try {
-                                        val photoData = withContext(Dispatchers.IO) { photos.map { encodeImage(context, it) } }
+                                        val photoData = photos.map { uri -> async(Dispatchers.IO) { encodeImage(context, uri) } }.awaitAll()
                                         val history = messages.dropLast(1).takeLast(if (photos.isNotEmpty()) 4 else 10).toList()
                                         val answer = withContext(Dispatchers.IO) { askNexus(apiKey, history, prompt, photoData) }
                                         messages.add(ChatMessage(answer, false))
@@ -853,8 +855,8 @@ private fun TasksScreen(
 private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String, imageDataUrls: List<String>): String {
     val connection = (URL("https://api.aijuju.rest/v1/chat/completions").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
-        connectTimeout = 20000
-        readTimeout = 180000
+        connectTimeout = 10000
+        readTimeout = 60000
         doOutput = true
         setRequestProperty("Authorization", "Bearer $apiKey")
         setRequestProperty("Content-Type", "application/json")
@@ -866,11 +868,11 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String,
         val userContent: Any = if (imageDataUrls.isEmpty()) prompt else JSONArray().apply {
             put(JSONObject().put("type", "text").put("text", prompt))
             imageDataUrls.take(10).forEach { imageUrl ->
-                put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", imageUrl).put("detail", "high")))
+                put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", imageUrl).put("detail", "auto")))
             }
         }
         chat.put(JSONObject().put("role", "user").put("content", userContent))
-        val body = JSONObject().put("model", "deepseek-v4.1-flash-1017").put("messages", chat).put("temperature", 0.4).put("max_tokens", 1800)
+        val body = JSONObject().put("model", "deepseek-v4.1-flash-1017").put("messages", chat).put("temperature", 0.4).put("max_tokens", 1400)
         connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
@@ -910,7 +912,7 @@ private fun encodeImage(context: Context, uri: Uri): String {
             val width = info.size.width
             val height = info.size.height
             if (width <= 0 || height <= 0) throw IllegalArgumentException("Изображение пустое или повреждено.")
-            val ratio = minOf(1f, 1280f / maxOf(width, height))
+            val ratio = minOf(1f, 1152f / maxOf(width, height))
             decoder.setTargetSize((width * ratio).toInt().coerceAtLeast(1), (height * ratio).toInt().coerceAtLeast(1))
         }
     } else {
@@ -919,13 +921,13 @@ private fun encodeImage(context: Context, uri: Uri): String {
             ?: throw IllegalStateException("Android не смог получить доступ к файлу изображения.")
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IllegalArgumentException("Формат изображения не поддерживается или файл повреждён.")
         var sample = 1
-        while (maxOf(bounds.outWidth / (sample * 2), bounds.outHeight / (sample * 2)) >= 1280) sample *= 2
+        while (maxOf(bounds.outWidth / (sample * 2), bounds.outHeight / (sample * 2)) >= 1152) sample *= 2
         val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.RGB_565 }
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
             ?: throw IllegalStateException("Не удалось повторно прочитать изображение из галереи.")
     }
     val output = ByteArrayOutputStream()
-    bitmap.compress(Bitmap.CompressFormat.JPEG, 75, output)
+    bitmap.compress(Bitmap.CompressFormat.JPEG, 68, output)
     bitmap.recycle()
     if (output.size() == 0) throw IllegalStateException("Не удалось подготовить изображение для отправки.")
     return "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
