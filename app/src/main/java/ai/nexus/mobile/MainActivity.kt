@@ -764,6 +764,27 @@ private fun TasksScreen(
                 Icon(Icons.Default.Add, contentDescription = "Добавить задачу", tint = Color.White)
             }
         }
+        val completedCount = tasks.count { it.done }
+        val totalCount = tasks.size
+        val progress = if (totalCount == 0) 0f else completedCount.toFloat() / totalCount.toFloat()
+        val overdueCount = tasks.count { !it.done && it.dueAt in 1 until System.currentTimeMillis() }
+        Surface(color = Color(0xFF17263B), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+            Column(Modifier.padding(15.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Продуктивность", color = White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text(if (totalCount == 0) "Добавь первую задачу и начни отслеживать прогресс" else "Выполнено $completedCount из $totalCount задач", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
+                    }
+                    Text("${(progress * 100).toInt()}%", color = Violet, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                }
+                Box(Modifier.fillMaxWidth().padding(top = 11.dp).height(7.dp).background(Color(0xFF34445D), RoundedCornerShape(8.dp))) {
+                    if (progress > 0f) Box(Modifier.fillMaxWidth(progress).height(7.dp).background(Violet, RoundedCornerShape(8.dp)))
+                }
+                if (overdueCount > 0) {
+                    Text("Просрочено задач: $overdueCount", color = Color(0xFFFF9A9A), fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
+                }
+            }
+        }
         if (tasks.isEmpty()) {
             Surface(color = Panel, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp)) {
