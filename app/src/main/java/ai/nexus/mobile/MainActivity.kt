@@ -117,8 +117,18 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
     var showSettings by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     var chatMode by remember { mutableStateOf("Обычный") }
-    val sharedText = remember { if (launchIntent?.action == Intent.ACTION_SEND) launchIntent.getStringExtra(Intent.EXTRA_TEXT).orEmpty() else "" }
-    val sharedImage = remember { if (launchIntent?.action == Intent.ACTION_SEND) launchIntent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) else null }
+    val sharedText = remember {
+        if (launchIntent?.action == Intent.ACTION_SEND || launchIntent?.action == Intent.ACTION_SEND_MULTIPLE) {
+            launchIntent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+                .ifBlank { launchIntent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty() }
+        } else ""
+    }
+    val sharedImage = remember {
+        if (launchIntent?.action == Intent.ACTION_SEND) {
+            launchIntent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                ?: launchIntent.clipData?.getItemAt(0)?.uri
+        } else null
+    }
     val attachedPhotos = remember { mutableStateListOf<Uri>().apply { if (sharedImage != null) add(sharedImage) } }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
