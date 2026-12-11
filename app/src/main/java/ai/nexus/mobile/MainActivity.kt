@@ -290,7 +290,17 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                             items(messages) { msg ->
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = if (msg.fromUser) Arrangement.End else Arrangement.Start) {
                                     Surface(color = if (msg.fromUser) Color(0xFF365B9D) else Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.widthIn(max = 330.dp)) {
+                                        if (msg.fromUser) {
                                         Text(msg.text, Modifier.padding(14.dp), color = White, fontSize = 14.sp, lineHeight = 20.sp)
+                                    } else {
+                                        Text(
+                                            msg.text,
+                                            Modifier.padding(14.dp).heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                                            color = White,
+                                            fontSize = 14.sp,
+                                            lineHeight = 20.sp
+                                        )
+                                    }
                                     }
                                 }
                             }
