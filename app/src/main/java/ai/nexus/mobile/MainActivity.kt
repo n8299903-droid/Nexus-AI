@@ -1113,10 +1113,21 @@ private fun rewritePhotoAnswerInRussian(apiKey: String, originalPrompt: String, 
         val choices = JSONObject(response).optJSONArray("choices")
             ?: throw IllegalStateException("Сервер не вернул исправленный ответ. Попробуй ещё раз.")
         val message = choices.optJSONObject(0)?.optJSONObject("message")
-            ?: throw IllegalStateException("Сервер вернул пустой исправленный ответ.")
-        val fixed = message.optString("content").trim()
-        if (fixed.isBlank() || fixed == "null") throw IllegalStateException("Сервер вернул пустой исправленный ответ.")
-        return fixed
+            ?: throw IllegalStateException("Сервер не вернул сообщение для проверки ответа.")
+        // Разные совместимые API возвращают content либо строкой, либо массивом текстовых блоков.
+        val rawContent = message.opt("content")
+        val fixed = when (rawContent) {
+            is String -> rawContent.trim()
+            is JSONArray -> (0 until rawContent.length()).mapNotNull { index ->
+                val part = rawContent.optJSONObject(index)
+                part?.optString("text")?.takeIf { it.isNotBlank() && it != "null" }
+            }.joinToString("\n").trim()
+            else -> ""
+        }
+        if (fixed.isNotBlank() && fixed != "null") return fixed
+        val reasoning = message.optString("reasoning_content").takeIf { it.isNotBlank() && it != "null" }
+        if (reasoning != null) return reasoning
+        throw IllegalStateException("Сервис проверки не вернул текст. Попробуй отправить фото ещё раз.")
     } finally {
         connection.disconnect()
     }
