@@ -896,13 +896,53 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String,
             }.joinToString("\n").trim()
             else -> ""
         }
-        if (answer.isNotBlank() && answer != "null") return answer
+        if (answer.isNotBlank() && answer != "null") {
+            return enforceRussianOnly(apiKey, answer)
+        }
         val reasoning = message.optString("reasoning_content").takeIf { it.isNotBlank() && it != "null" }
         if (reasoning != null) return reasoning
         val finishReason = choice.optString("finish_reason", "не указан")
         val refusal = message.optString("refusal").takeIf { it.isNotBlank() && it != "null" }
         throw IllegalStateException(refusal ?: "Модель вернула пустой ответ (content=null, finish_reason=$finishReason). Фото отправлено, но провайдер не вернул результат анализа. Проверь поддержку изображений у выбранной модели.")
     } finally { connection.disconnect() }
+}
+
+private fun enforceRussianOnly(apiKey: String, original: String): String {
+    // Любая латиница в ответе запускает обязательную русскую переработку.
+    val latinPattern = Regex("[A-Za-z]")
+    if (!latinPattern.containsMatchIn(original)) return original
+
+    return runCatching {
+        val connection = (URL("https://api.aijuju.rest/v1/chat/completions").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 10000
+            readTimeout = 60000
+            doOutput = true
+            setRequestProperty("Authorization", "Bearer $apiKey")
+            setRequestProperty("Content-Type", "application/json")
+        }
+        try {
+            val messages = JSONArray()
+            messages.put(JSONObject().put("role", "system").put("content",
+                "Ты редактор русского языка. Перепиши данный ответ полностью на русском языке. Нельзя оставлять ни одной латинской буквы, английского слова, английского предложения, заголовка или варианта ответа. Английский текст передавай только русским объяснением смысла. Сохрани факты, числа, порядок решения и полезные пояснения. Если встречаются формулы с латинскими буквами, замени обозначения русскими буквами и поясни их. Верни только готовый ответ на русском языке."))
+            messages.put(JSONObject().put("role", "user").put("content", original))
+            val body = JSONObject().put("model", "deepseek-v4.1-flash-1017")
+                .put("messages", messages).put("temperature", 0.1).put("max_tokens", 1600)
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            if (code !in 200..299) throw IllegalStateException("Не удалось проверить язык ответа")
+            val root = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+            val choices = root.optJSONArray("choices") ?: throw IllegalStateException("Нет ответа")
+            val content = choices.optJSONObject(0)?.optJSONObject("message")?.optString("content")?.trim().orEmpty()
+            if (content.isBlank() || latinPattern.containsMatchIn(content)) {
+                "Не удалось подготовить ответ полностью на русском языке. Попробуй отправить задание ещё раз."
+            } else content
+        } finally {
+            connection.disconnect()
+        }
+    }.getOrElse {
+        "Не удалось проверить ответ и гарантировать русский язык. Попробуй отправить задание ещё раз."
+    }
 }
 
 private fun encodeImage(context: Context, uri: Uri): String {
