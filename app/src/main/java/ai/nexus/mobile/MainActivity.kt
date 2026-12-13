@@ -1038,7 +1038,7 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String,
         }
         val root = JSONObject(response)
         val choices = root.optJSONArray("choices")
-            ?: throw IllegalStateException("Сервер не вернул ответ. Попробуй повторить запрос.")}")
+            ?: throw IllegalStateException("Сервер не вернул ответ. Попробуй повторить запрос.")
         if (choices.length() == 0) throw IllegalStateException("Модель вернула пустой список ответов.")
         val choice = choices.optJSONObject(0) ?: throw IllegalStateException("Сервер вернул некорректный ответ модели.")
         val message = choice.optJSONObject("message") ?: throw IllegalStateException("В ответе сервера отсутствует message.")
