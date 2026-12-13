@@ -1034,12 +1034,11 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String,
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
         val response = stream.bufferedReader().use { it.readText() }
         if (code !in 200..299) {
-            val detail = runCatching { JSONObject(response).optJSONObject("error")?.optString("message") }.getOrNull()
-            throw IllegalStateException("Ошибка API HTTP $code: ${detail?.takeIf { it.isNotBlank() } ?: response.take(350)}")
+            throw IllegalStateException("Ошибка сервера (код $code). Проверь API-ключ и доступность модели.")
         }
         val root = JSONObject(response)
         val choices = root.optJSONArray("choices")
-            ?: throw IllegalStateException("Сервер вернул ответ без choices: ${response.take(300)}")
+            ?: throw IllegalStateException("Сервер не вернул ответ. Попробуй повторить запрос.")}")
         if (choices.length() == 0) throw IllegalStateException("Модель вернула пустой список ответов.")
         val choice = choices.optJSONObject(0) ?: throw IllegalStateException("Сервер вернул некорректный ответ модели.")
         val message = choice.optJSONObject("message") ?: throw IllegalStateException("В ответе сервера отсутствует message.")
@@ -1057,9 +1056,7 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String,
         }
         val reasoning = message.optString("reasoning_content").takeIf { it.isNotBlank() && it != "null" }
         if (reasoning != null) return reasoning
-        val finishReason = choice.optString("finish_reason", "не указан")
-        val refusal = message.optString("refusal").takeIf { it.isNotBlank() && it != "null" }
-        throw IllegalStateException(refusal ?: "Модель вернула пустой ответ (content=null, finish_reason=$finishReason). Фото отправлено, но провайдер не вернул результат анализа. Проверь поддержку изображений у выбранной модели.")
+        throw IllegalStateException("Сервер вернул пустой ответ. Попробуй отправить запрос ещё раз или уменьшить количество фотографий.")
     } finally { connection.disconnect() }
 }
 
