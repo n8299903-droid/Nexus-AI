@@ -465,7 +465,15 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                                         val photoData = photos.map { uri -> async(Dispatchers.IO) { encodeImage(context, uri) } }.awaitAll()
                                         processingStage = if (photos.isNotEmpty()) "Отправляю ${photos.size} фото и запрос…" else "Получаю ответ от сервера…"
                                         val history = messages.dropLast(1).takeLast(if (photos.isNotEmpty()) 4 else 10).toList()
-                                        val answer = withContext(Dispatchers.IO) { askNexus(apiKey, history, prompt, photoData) }
+                                        val answer = withContext(Dispatchers.IO) {
+                                            askNexus(
+                                                apiKey,
+                                                history,
+                                                prompt,
+                                                photoData,
+                                                if (photoData.isNotEmpty()) NEXUS_PHOTO_SYSTEM_PROMPT else NEXUS_SYSTEM_PROMPT
+                                            )
+                                        }
                                         messages.add(ChatMessage(answer, false))
                                         saveMessages(context, selectedChatId, messages)
                                     } catch (e: Exception) {
@@ -1006,6 +1014,7 @@ private fun TasksScreen(
 }
 
 private const val NEXUS_SYSTEM_PROMPT = """Ты Nexus AI, русскоязычный помощник ученика 7 инженерного класса (7Инж). Всегда отвечай на русском языке. Не вставляй английские слова, заголовки, пояснения или дубли перевода, если пользователь прямо не просит об этом и если английский не является обязательной частью задания по английскому языку. Для заданий по русскому языку, математике, физике, информатике и другим предметам отвечай исключительно по-русски. Если пользователь прислал задание именно по английскому языку, выполни само упражнение на английском, а сразу после него дай полный перевод на русский. Не переключай язык из-за случайных английских слов, имён файлов или предыдущей переписки. Учитывай уровень 7 класса, следуй указанному способу решения, не выдумывай данные с фотографий, неразборчивое отмечай по-русски. Не показывай внутренние рассуждения."""
+private const val NEXUS_PHOTO_SYSTEM_PROMPT = """Ты анализируешь фотографии для русскоязычного школьника. КРИТИЧЕСКОЕ ПРАВИЛО ЯЗЫКА: весь ответ, все заголовки, пояснения, шаги решения и комментарии пиши ТОЛЬКО НА РУССКОМ ЯЗЫКЕ. Не отвечай на английском только потому, что текст задания, учебник, интерфейс или надписи на фотографии написаны по-английски. Если на фото задание по русскому, математике, физике, химии, биологии, истории, географии или информатике, решение и объяснение должны быть полностью на русском. Если на фото именно упражнение по английскому языку, заполни требуемые английские ответы на английском, но после каждого ответа или блока сразу дай полный перевод и объяснение на русском. Сначала определи предмет и что именно требуется сделать. Не переводи само условие вместо решения. Не копируй английский текст задания целиком. Если часть фото неразборчива, честно укажи это по-русски и не угадывай. Уровень объяснения — 7 класс. Перед отправкой проверь: если это не задание по английскому языку, в ответе не должно быть английских предложений."""
 private const val TRANSLATOR_SYSTEM_PROMPT = """Ты встроенный переводчик Nexus AI. Переводи русский текст на естественный английский. Для одного слова укажи основной перевод и 1-2 подходящих значения по контексту. Для фразы сохрани смысл и естественный порядок слов. Ответ строго на русском языке в таком формате: «Перевод:» затем английский вариант; «Произношение:» русская приблизительная запись произношения; «Обратный перевод:» перевод английского варианта на русский; «Пример:» короткое предложение на английском и его русский перевод. Не добавляй лишних вступлений и не меняй формат."""
 
 private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String, imageDataUrls: List<String>, systemInstruction: String = NEXUS_SYSTEM_PROMPT): String {
@@ -1022,7 +1031,8 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String,
         chat.put(JSONObject().put("role", "system").put("content", systemInstruction))
         history.forEach { chat.put(JSONObject().put("role", if (it.fromUser) "user" else "assistant").put("content", it.text)) }
         val userContent: Any = if (imageDataUrls.isEmpty()) prompt else JSONArray().apply {
-            put(JSONObject().put("type", "text").put("text", prompt))
+            put(JSONObject().put("type", "text").put("text",
+                "ОБЯЗАТЕЛЬНО: ответ дай на русском языке. Английский допускается только в самих ответах к упражнению по английскому языку, и тогда сразу добавь полный перевод на русский. Если предмет другой — ни одного английского предложения в ответе. Определи предмет по фото и выполни задание, а не просто перепиши или переведи условие.\n\nЗАПРОС: $prompt"))
             imageDataUrls.take(10).forEach { imageUrl ->
                 put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", imageUrl).put("detail", "auto")))
             }
