@@ -464,8 +464,13 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                                     try {
                                         val photoData = photos.map { uri -> async(Dispatchers.IO) { encodeImage(context, uri) } }.awaitAll()
                                         processingStage = if (photos.isNotEmpty()) "Отправляю ${photos.size} фото и запрос…" else "Получаю ответ от сервера…"
-                                        val history = messages.dropLast(1).takeLast(if (photos.isNotEmpty()) 4 else 10).toList()
-                                        val answer = withContext(Dispatchers.IO) {
+                                        // Для запросов с фото не передаём старые ответы ассистента: они могли быть на другом языке.
+                                        val history = if (photos.isNotEmpty()) {
+                                            messages.dropLast(1).filter { it.fromUser }.takeLast(4).toList()
+                                        } else {
+                                            messages.dropLast(1).takeLast(10).toList()
+                                        }
+                                        var answer = withContext(Dispatchers.IO) {
                                             askNexus(
                                                 apiKey,
                                                 history,
@@ -473,6 +478,13 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                                                 photoData,
                                                 if (photoData.isNotEmpty()) NEXUS_PHOTO_SYSTEM_PROMPT else NEXUS_SYSTEM_PROMPT
                                             )
+                                        }
+                                        // Если модель всё же выдала латиницу, запускаем обязательную проверку и исправление языка.
+                                        if (photoData.isNotEmpty() && answer.any { it in 'A'..'Z' || it in 'a'..'z' }) {
+                                            processingStage = "Проверяю язык и точность ответа…"
+                                            answer = withContext(Dispatchers.IO) {
+                                                rewritePhotoAnswerInRussian(apiKey, prompt, answer, photoData)
+                                            }
                                         }
                                         messages.add(ChatMessage(answer, false))
                                         saveMessages(context, selectedChatId, messages)
@@ -1038,7 +1050,7 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String,
             }
         }
         chat.put(JSONObject().put("role", "user").put("content", userContent))
-        val body = JSONObject().put("model", "deepseek-v4.1-flash-1017").put("messages", chat).put("temperature", 0.4).put("max_tokens", 1400)
+        val body = JSONObject().put("model", "deepseek-v4.1-flash-1017").put("messages", chat).put("temperature", 0.2).put("max_tokens", 2200)
         connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
@@ -1068,6 +1080,46 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String,
         if (reasoning != null) return reasoning
         throw IllegalStateException("Сервер вернул пустой ответ. Попробуй отправить запрос ещё раз или уменьшить количество фотографий.")
     } finally { connection.disconnect() }
+}
+
+private fun rewritePhotoAnswerInRussian(apiKey: String, originalPrompt: String, draftAnswer: String, imageDataUrls: List<String>): String {
+    val connection = (URL("https://api.aijuju.rest/v1/chat/completions").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        connectTimeout = 10000
+        readTimeout = 60000
+        doOutput = true
+        setRequestProperty("Authorization", "Bearer $apiKey")
+        setRequestProperty("Content-Type", "application/json")
+    }
+    try {
+        val system = """Ты проверяешь и исправляешь готовый ответ Nexus AI перед показом школьнику. Сначала определи предмет по исходной фотографии и условию. Если это НЕ английский язык, перепиши ответ полностью на грамотном русском языке: все заголовки, объяснения, решения и выводы. Не оставляй английские предложения и случайные английские фразы. Сохрани правильное решение, числа, формулы и структуру задания; исправь ошибки и не добавляй выдуманных сведений. Если это именно упражнение по английскому языку, оставь необходимые ответы на английском, но сразу после каждого ответа дай полный перевод на русский. Верни только готовый ответ, без упоминания проверки и без вступления."""
+        val content = JSONArray().apply {
+            put(JSONObject().put("type", "text").put("text",
+                "Исходное задание: $originalPrompt\n\nЧерновик ответа, который нужно проверить и при необходимости исправить:\n$draftAnswer"))
+            imageDataUrls.take(10).forEach { imageUrl ->
+                put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", imageUrl).put("detail", "auto")))
+            }
+        }
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", system))
+            .put(JSONObject().put("role", "user").put("content", content))
+        val body = JSONObject().put("model", "deepseek-v4.1-flash-1017")
+            .put("messages", messages).put("temperature", 0.1).put("max_tokens", 2200)
+        connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val response = stream.bufferedReader().use { it.readText() }
+        if (code !in 200..299) throw IllegalStateException("Не удалось проверить язык ответа (код $code). Отправь фото ещё раз.")
+        val choices = JSONObject(response).optJSONArray("choices")
+            ?: throw IllegalStateException("Сервер не вернул исправленный ответ. Попробуй ещё раз.")
+        val message = choices.optJSONObject(0)?.optJSONObject("message")
+            ?: throw IllegalStateException("Сервер вернул пустой исправленный ответ.")
+        val fixed = message.optString("content").trim()
+        if (fixed.isBlank() || fixed == "null") throw IllegalStateException("Сервер вернул пустой исправленный ответ.")
+        return fixed
+    } finally {
+        connection.disconnect()
+    }
 }
 
 private fun encodeImage(context: Context, uri: Uri): String {
