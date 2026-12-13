@@ -686,6 +686,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
 
 @Composable
 private fun TranslatorScreen(apiKey: String, onNeedKey: () -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     var source by remember { mutableStateOf("") }
     var result by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -739,7 +740,7 @@ private fun TranslatorScreen(apiKey: String, onNeedKey: () -> Unit, modifier: Mo
                     Spacer(Modifier.height(8.dp))
                     Text(result, color = White, fontSize = 15.sp, lineHeight = 22.sp)
                     TextButton(onClick = {
-                        val clipboard = LocalContext.current.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         clipboard.setPrimaryClip(ClipData.newPlainText("Перевод", result))
                     }) { Text("Скопировать", color = Violet) }
                 }
