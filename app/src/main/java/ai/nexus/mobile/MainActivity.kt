@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.School
@@ -131,6 +132,7 @@ class TaskReminderWorker(context: Context, params: WorkerParameters) : Coroutine
 }
 
 private data class ChatMessage(val text: String, val fromUser: Boolean)
+private data class ChatThread(val id: String, val title: String)
 private data class NexusTask(val id: Long, val title: String, val due: String, val dueAt: Long, val done: Boolean)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -140,6 +142,10 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
     var showSettings by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     var chatMode by remember { mutableStateOf("Обычный") }
+    var showChatsDialog by remember { mutableStateOf(false) }
+    var editingChatId by remember { mutableStateOf<String?>(null) }
+    var chatNameDraft by remember { mutableStateOf("") }
+    var processingStage by remember { mutableStateOf("") }
     val sharedText = remember(launchIntent) {
         if (launchIntent?.action == Intent.ACTION_SEND || launchIntent?.action == Intent.ACTION_SEND_MULTIPLE) {
             val plain = launchIntent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
@@ -180,7 +186,10 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
             }
         }
     }
-    val messages = remember { mutableStateListOf<ChatMessage>().apply { addAll(loadMessages(context)) } }
+    val chatThreads = remember { mutableStateListOf<ChatThread>().apply { addAll(loadChatThreads(context)) } }
+    var selectedChatId by remember { mutableStateOf(chatThreads.first().id) }
+    val messages = remember { mutableStateListOf<ChatMessage>().apply { addAll(loadMessages(context, selectedChatId)) } }
+    LaunchedEffect(selectedChatId) { messages.clear(); messages.addAll(loadMessages(context, selectedChatId)); error = null; draft = ""; attachedPhotos.clear() }
     val tasks = remember { mutableStateListOf<NexusTask>().apply { addAll(loadTasks(context)) } }
     LaunchedEffect(Unit) { tasks.filter { !it.done && it.dueAt > System.currentTimeMillis() }.forEach { scheduleTaskReminder(context, it) } }
     val scope = rememberCoroutineScope()
@@ -291,8 +300,19 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                         .background(Brush.verticalGradient(listOf(Color(0xFF16243A), Color(0xFF0D1522), Night)))
                         .padding(horizontal = 16.dp)
                 ) {
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(chatThreads.firstOrNull { it.id == selectedChatId }?.title ?: "Новый чат", color = White, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text("ТВОИ ДИАЛОГИ", color = Muted, fontSize = 9.sp, letterSpacing = 1.sp)
+                        }
+                        OutlinedButton(onClick = { showChatsDialog = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Text("Мои чаты", fontSize = 11.sp) }
+                        IconButton(onClick = {
+                            val thread = ChatThread(java.util.UUID.randomUUID().toString(), "Новый чат")
+                            chatThreads.add(0, thread); saveChatThreads(context, chatThreads); selectedChatId = thread.id; chatMode = "Обычный"
+                        }) { Icon(Icons.Default.Add, contentDescription = "Новый чат", tint = Violet) }
+                    }
                     val chatModes = listOf("Обычный", "Объясни", "Реши задачу", "Контрольная")
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         chatModes.forEach { mode ->
                             FilterChip(
                                 selected = chatMode == mode,
@@ -364,7 +384,17 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                                     }
                                 }
                             }
-                            if (loading) item { Text("Nexus думает…", color = Violet, fontSize = 13.sp) }
+                            if (loading) item {
+                                Surface(color = Color(0xFF202B40), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Violet, strokeWidth = 2.dp)
+                                            Text(processingStage.ifBlank { "Nexus обрабатывает запрос…" }, color = Violet, fontSize = 12.sp)
+                                        }
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Violet, trackColor = Color(0xFF354158))
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -418,21 +448,28 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                                 draft = ""
                                 attachedPhotos.clear()
                                 error = null
-                                messages.add(ChatMessage(if (photos.isNotEmpty()) "📷 ${photos.size} фото · $prompt" else prompt, true))
-                                saveMessages(context, messages)
+                                val userMessage = if (photos.isNotEmpty()) "📷 ${photos.size} фото · $prompt" else prompt
+                                messages.add(ChatMessage(userMessage, true))
+                                val activeIndex = chatThreads.indexOfFirst { it.id == selectedChatId }
+                                if (activeIndex >= 0 && chatThreads[activeIndex].title == "Новый чат") {
+                                    chatThreads[activeIndex] = chatThreads[activeIndex].copy(title = prompt.replace("\\n", " ").take(30))
+                                    saveChatThreads(context, chatThreads)
+                                }
+                                saveMessages(context, selectedChatId, messages)
                                 loading = true
+                                processingStage = if (photos.isNotEmpty()) "Подготавливаю фотографии…" else "Отправляю запрос…"
                                 scope.launch {
                                     try {
                                         val photoData = photos.map { uri -> async(Dispatchers.IO) { encodeImage(context, uri) } }.awaitAll()
+                                        processingStage = if (photos.isNotEmpty()) "Отправляю ${photos.size} фото и запрос…" else "Получаю ответ от сервера…"
                                         val history = messages.dropLast(1).takeLast(if (photos.isNotEmpty()) 4 else 10).toList()
                                         val answer = withContext(Dispatchers.IO) { askNexus(apiKey, history, prompt, photoData) }
                                         messages.add(ChatMessage(answer, false))
-                                        saveMessages(context, messages)
+                                        saveMessages(context, selectedChatId, messages)
                                     } catch (e: Exception) {
-                                        error = if (e is SocketTimeoutException || e.cause is SocketTimeoutException) {
-                                            "Время ожидания истекло. Попробуй отправить меньше фото или повторить запрос."
-                                        } else e.message ?: "Не удалось получить ответ от сервера."
-                                    } finally { loading = false }
+                                        error = if (e is SocketTimeoutException || e.cause is SocketTimeoutException) "Не удалось обработать запрос вовремя. Попробуй ещё раз."
+                                        else e.message ?: "Не удалось получить ответ от сервера."
+                                    } finally { loading = false; processingStage = "" }
                                 }
                             }
                         ) { Icon(Icons.Default.Send, contentDescription = "Отправить", tint = White) }
@@ -480,6 +517,42 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
             }
         }
 
+        if (showChatsDialog) {
+            AlertDialog(onDismissRequest = { showChatsDialog = false }, containerColor = Panel,
+                title = { Text("Мои чаты", color = White, fontWeight = FontWeight.Bold) },
+                text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    chatThreads.forEach { thread ->
+                        Row(Modifier.fillMaxWidth().background(if (thread.id == selectedChatId) Color(0xFF263754) else Color(0xFF1B2638), RoundedCornerShape(12.dp)).padding(start = 8.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { selectedChatId = thread.id; showChatsDialog = false }, modifier = Modifier.weight(1f)) { Text(thread.title, color = if (thread.id == selectedChatId) Violet else White, maxLines = 1) }
+                            IconButton(onClick = { editingChatId = thread.id; chatNameDraft = thread.title }) { Icon(Icons.Default.Edit, contentDescription = "Переименовать", tint = Muted) }
+                            IconButton(onClick = {
+                                if (chatThreads.size > 1) {
+                                    chatThreads.remove(thread); context.getSharedPreferences("nexus_chat_${thread.id}", Context.MODE_PRIVATE).edit().clear().apply()
+                                    saveChatThreads(context, chatThreads); if (selectedChatId == thread.id) selectedChatId = chatThreads.first().id
+                                } else { messages.clear(); saveMessages(context, selectedChatId, messages) }
+                            }) { Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = Color(0xFFFF8B9A)) }
+                        }
+                    }
+                } },
+                confirmButton = { TextButton(onClick = { showChatsDialog = false }) { Text("Закрыть", color = Violet) } },
+                dismissButton = { TextButton(onClick = {
+                    val thread = ChatThread(java.util.UUID.randomUUID().toString(), "Новый чат")
+                    chatThreads.add(0, thread); saveChatThreads(context, chatThreads); selectedChatId = thread.id; showChatsDialog = false
+                }) { Text("＋ Новый чат", color = Violet) } }
+            )
+        }
+        if (editingChatId != null) {
+            AlertDialog(onDismissRequest = { editingChatId = null }, containerColor = Panel,
+                title = { Text("Название чата", color = White) },
+                text = { OutlinedTextField(value = chatNameDraft, onValueChange = { chatNameDraft = it.take(40) }, singleLine = true, placeholder = { Text("Например, Математика") }) },
+                confirmButton = { TextButton(onClick = {
+                    val index = chatThreads.indexOfFirst { it.id == editingChatId }
+                    if (index >= 0 && chatNameDraft.isNotBlank()) { chatThreads[index] = chatThreads[index].copy(title = chatNameDraft.trim()); saveChatThreads(context, chatThreads) }
+                    editingChatId = null
+                }) { Text("Сохранить", color = Violet) } },
+                dismissButton = { TextButton(onClick = { editingChatId = null }) { Text("Отмена", color = Muted) } }
+            )
+        }
         if (showSettings) {
             var keyDraft by remember(apiKey) { mutableStateOf(apiKey) }
             AlertDialog(
@@ -914,8 +987,9 @@ private fun encodeImage(context: Context, uri: Uri): String {
             val width = info.size.width
             val height = info.size.height
             if (width <= 0 || height <= 0) throw IllegalArgumentException("Изображение пустое или повреждено.")
-            val ratio = minOf(1f, 1152f / maxOf(width, height))
+            val ratio = minOf(1f, 1024f / maxOf(width, height))
             decoder.setTargetSize((width * ratio).toInt().coerceAtLeast(1), (height * ratio).toInt().coerceAtLeast(1))
+            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE)
         }
     } else {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -923,31 +997,42 @@ private fun encodeImage(context: Context, uri: Uri): String {
             ?: throw IllegalStateException("Android не смог получить доступ к файлу изображения.")
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IllegalArgumentException("Формат изображения не поддерживается или файл повреждён.")
         var sample = 1
-        while (maxOf(bounds.outWidth / (sample * 2), bounds.outHeight / (sample * 2)) >= 1152) sample *= 2
+        while (maxOf(bounds.outWidth / (sample * 2), bounds.outHeight / (sample * 2)) >= 1024) sample *= 2
         val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.RGB_565 }
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
             ?: throw IllegalStateException("Не удалось повторно прочитать изображение из галереи.")
     }
     val output = ByteArrayOutputStream()
-    bitmap.compress(Bitmap.CompressFormat.JPEG, 68, output)
+    bitmap.compress(Bitmap.CompressFormat.JPEG, 65, output)
     bitmap.recycle()
     if (output.size() == 0) throw IllegalStateException("Не удалось подготовить изображение для отправки.")
     return "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
 }
 
-private fun saveMessages(context: Context, messages: List<ChatMessage>) {
+private fun saveChatThreads(context: Context, threads: List<ChatThread>) {
+    val array = JSONArray()
+    threads.forEach { array.put(JSONObject().put("id", it.id).put("title", it.title)) }
+    context.getSharedPreferences("nexus_chats", Context.MODE_PRIVATE).edit().putString("items", array.toString()).apply()
+}
+private fun loadChatThreads(context: Context): List<ChatThread> {
+    val loaded = runCatching {
+        val raw = context.getSharedPreferences("nexus_chats", Context.MODE_PRIVATE).getString("items", null) ?: return@runCatching emptyList()
+        val array = JSONArray(raw)
+        (0 until array.length()).map { i -> val item = array.getJSONObject(i); ChatThread(item.optString("id"), item.optString("title", "Новый чат")) }.filter { it.id.isNotBlank() }
+    }.getOrDefault(emptyList())
+    if (loaded.isNotEmpty()) return loaded
+    val migrated = listOf(ChatThread("default", "Мой чат")); saveChatThreads(context, migrated); return migrated
+}
+private fun saveMessages(context: Context, chatId: String, messages: List<ChatMessage>) {
     val array = JSONArray()
     messages.takeLast(80).forEach { array.put(JSONObject().put("text", it.text).put("user", it.fromUser)) }
-    context.getSharedPreferences("nexus_chat", Context.MODE_PRIVATE).edit().putString("history", array.toString()).apply()
+    context.getSharedPreferences("nexus_chat_$chatId", Context.MODE_PRIVATE).edit().putString("messages", array.toString()).apply()
 }
-
-private fun loadMessages(context: Context): List<ChatMessage> = runCatching {
-    val raw = context.getSharedPreferences("nexus_chat", Context.MODE_PRIVATE).getString("history", null) ?: "[]"
+private fun loadMessages(context: Context, chatId: String): List<ChatMessage> = runCatching {
+    val prefs = context.getSharedPreferences("nexus_chat_$chatId", Context.MODE_PRIVATE)
+    val raw = prefs.getString("messages", null) ?: (if (chatId == "default") context.getSharedPreferences("nexus_chat", Context.MODE_PRIVATE).getString("history", null) else null) ?: "[]"
     val array = JSONArray(raw)
-    (0 until array.length()).map { i ->
-        val item = array.getJSONObject(i)
-        ChatMessage(item.optString("text"), item.optBoolean("user"))
-    }
+    (0 until array.length()).map { i -> val item = array.getJSONObject(i); ChatMessage(item.optString("text"), item.optBoolean("user")) }
 }.getOrDefault(emptyList())
 
 private fun scheduleTaskReminder(context: Context, task: NexusTask) {
