@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -274,6 +275,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                     NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Default.CalendarMonth, null) }, label = { Text("Расписание") }, colors = navColors)
                     NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Icon(Icons.Default.Check, null) }, label = { Text("Задачи") }, colors = navColors)
                     NavigationBarItem(selected = tab == 4, onClick = { tab = 4 }, icon = { Icon(Icons.Default.Calculate, null) }, label = { Text("Калькулятор") }, colors = navColors)
+                    NavigationBarItem(selected = tab == 5, onClick = { tab = 5 }, icon = { Icon(Icons.Default.Translate, null) }, label = { Text("Переводчик") }, colors = navColors)
                 }
             }
         ) { padding ->
@@ -511,8 +513,10 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                     },
                     modifier = Modifier.fillMaxSize().padding(padding)
                 )
-            } else {
+            } else if (page == 4) {
                 CalculatorScreen()
+            } else {
+                TranslatorScreen(apiKey = apiKey, onNeedKey = { showSettings = true }, modifier = Modifier.fillMaxSize().padding(padding))
             }
             }
         }
@@ -580,6 +584,17 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                             fontSize = 11.sp,
                             modifier = Modifier.padding(top = 8.dp)
                         )
+                        Spacer(Modifier.height(16.dp))
+                        Text("Обновление приложения", color = White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text("Проверить новую версию Nexus AI и скачать APK.", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/n8299903-droid/Nexus-AI/releases/latest"))) }
+                                    .onFailure { error = "Не удалось открыть страницу обновления." }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Проверить обновления") }
+                        Text("После скачивания подтверди установку на телефоне.", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
                     }
                 },
                 confirmButton = {
@@ -664,6 +679,70 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                     },
                     dismissButton = { TextButton(onClick = { showClockPicker = false }) { Text("Отмена", color = Muted) } }
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TranslatorScreen(apiKey: String, onNeedKey: () -> Unit, modifier: Modifier = Modifier) {
+    var source by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    Column(
+        modifier.background(Brush.verticalGradient(listOf(Color(0xFF172A46), Night))).verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Переводчик", color = White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text("Переводи русские слова и фразы на английский с произношением и обратным переводом.", color = Muted, fontSize = 13.sp)
+        OutlinedTextField(
+            value = source,
+            onValueChange = { source = it; message = null },
+            modifier = Modifier.fillMaxWidth(),
+            minLines = 3,
+            placeholder = { Text("Напиши слово или фразу на русском…") },
+            label = { Text("Текст для перевода") },
+            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = White, unfocusedTextColor = White, focusedBorderColor = Violet, unfocusedBorderColor = Color(0xFF514A60), cursorColor = Violet)
+        )
+        Button(
+            onClick = {
+                if (apiKey.isBlank()) { onNeedKey(); message = "Сначала добавь API-ключ в настройках."; return@Button }
+                if (source.isBlank()) { message = "Введи слово или фразу."; return@Button }
+                busy = true
+                message = null
+                result = ""
+                val textToTranslate = source.trim()
+                scope.launch {
+                    try {
+                        result = withContext(Dispatchers.IO) {
+                            askNexus(apiKey, emptyList(), textToTranslate, emptyList(), TRANSLATOR_SYSTEM_PROMPT)
+                        }
+                    } catch (e: Exception) {
+                        message = e.message ?: "Не удалось выполнить перевод."
+                    } finally { busy = false }
+                }
+            },
+            enabled = !busy && source.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = Violet)
+        ) {
+            if (busy) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = White, strokeWidth = 2.dp)
+            else Text("Перевести")
+        }
+        message?.let { Text(it, color = Color(0xFFFF9A9A), fontSize = 12.sp) }
+        if (result.isNotBlank()) {
+            Surface(color = Panel, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Результат перевода", color = Violet, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(8.dp))
+                    Text(result, color = White, fontSize = 15.sp, lineHeight = 22.sp)
+                    TextButton(onClick = {
+                        val clipboard = LocalContext.current.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Перевод", result))
+                    }) { Text("Скопировать", color = Violet) }
+                }
             }
         }
     }
@@ -925,7 +1004,10 @@ private fun TasksScreen(
     }
 }
 
-private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String, imageDataUrls: List<String>): String {
+private const val NEXUS_SYSTEM_PROMPT = """Ты Nexus AI, русскоязычный помощник ученика 7 инженерного класса (7Инж). Всегда отвечай на русском языке. Не вставляй английские слова, заголовки, пояснения или дубли перевода, если пользователь прямо не просит об этом и если английский не является обязательной частью задания по английскому языку. Для заданий по русскому языку, математике, физике, информатике и другим предметам отвечай исключительно по-русски. Если пользователь прислал задание именно по английскому языку, выполни само упражнение на английском, а сразу после него дай полный перевод на русский. Не переключай язык из-за случайных английских слов, имён файлов или предыдущей переписки. Учитывай уровень 7 класса, следуй указанному способу решения, не выдумывай данные с фотографий, неразборчивое отмечай по-русски. Не показывай внутренние рассуждения."""
+private const val TRANSLATOR_SYSTEM_PROMPT = """Ты встроенный переводчик Nexus AI. Переводи русский текст на естественный английский. Для одного слова укажи основной перевод и 1-2 подходящих значения по контексту. Для фразы сохрани смысл и естественный порядок слов. Ответ строго на русском языке в таком формате: «Перевод:» затем английский вариант; «Произношение:» русская приблизительная запись произношения; «Обратный перевод:» перевод английского варианта на русский; «Пример:» короткое предложение на английском и его русский перевод. Не добавляй лишних вступлений и не меняй формат."""
+
+private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String, imageDataUrls: List<String>, systemInstruction: String = NEXUS_SYSTEM_PROMPT): String {
     val connection = (URL("https://api.aijuju.rest/v1/chat/completions").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         connectTimeout = 10000
@@ -936,7 +1018,7 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String,
     }
     try {
         val chat = JSONArray()
-        chat.put(JSONObject().put("role", "system").put("content", "Ты Nexus AI, персональный учебный помощник ученика 7 инженерного класса (7Инж). Учитывай уровень программы 7 класса. ВАЖНО: определяй язык именно задания, а не язык случайных слов, имён файлов или предыдущей переписки. Если пользователь пишет по-английски или присылает задание по английскому языку (в том числе на фотографии), сначала дай полноценный готовый ответ на английском языке, затем ОБЯЗАТЕЛЬНО сразу добавь отдельный раздел «Перевод на русский:» с полным точным переводом всего своего английского ответа. Не сокращай перевод и не пропускай предложения. Для английской домашней работы сохраняй правильные английские формулировки, упражнения и ответы, а объяснения правил можешь давать по-русски. Если пользователь присылает текст на другом иностранном языке, сначала ответь на этом языке, затем добавь полный перевод на русский. Если задание по русскому языку, математике, физике, информатике или любому другому предмету, где английский не требуется, отвечай только по-русски и не добавляй английский дубль. Для формул, общепринятых обозначений, названий и обязательных терминов не искажай написание. В заданиях строго следуй указанному способу решения и формату. Объясняй простыми словами и по шагам, если об этом просят. Не выдумывай данные с фотографий: если текст неразборчив, прямо укажи это по-русски. Не показывай внутренние рассуждения. Перед отправкой проверь: для иностранного задания есть полный русский перевод, для русского задания нет ненужного английского текста."))
+        chat.put(JSONObject().put("role", "system").put("content", systemInstruction))
         history.forEach { chat.put(JSONObject().put("role", if (it.fromUser) "user" else "assistant").put("content", it.text)) }
         val userContent: Any = if (imageDataUrls.isEmpty()) prompt else JSONArray().apply {
             put(JSONObject().put("type", "text").put("text", prompt))
