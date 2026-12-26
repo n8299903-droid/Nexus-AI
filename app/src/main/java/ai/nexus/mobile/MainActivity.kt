@@ -1092,7 +1092,7 @@ private fun rewritePhotoAnswerInRussian(apiKey: String, originalPrompt: String, 
         val content = JSONArray().apply {
             put(JSONObject().put("type", "text").put("text",
                 "Исходное задание: $originalPrompt\n\nЧерновик ответа, который нужно проверить и при необходимости исправить:\n$draftAnswer"))
-            imageDataUrls.take(10).forEach { imageUrl ->
+            imageDataUrls.take(20).forEach { imageUrl ->
                 put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", imageUrl).put("detail", "auto")))
             }
         }
