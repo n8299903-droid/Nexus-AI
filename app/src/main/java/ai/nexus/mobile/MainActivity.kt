@@ -55,7 +55,6 @@ import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -182,7 +181,7 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
             }
             if (sharedImages.isNotEmpty()) {
                 attachedPhotos.clear()
-                attachedPhotos.addAll(sharedImages.take(10))
+                attachedPhotos.addAll(sharedImages.take(20))
                 if (sharedText.isBlank()) tab = 1
             }
         }
@@ -200,26 +199,26 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
     val listState = rememberLazyListState()
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        val room = (10 - attachedPhotos.size).coerceAtLeast(0)
+        val room = (20 - attachedPhotos.size).coerceAtLeast(0)
         uris.take(room).forEach { uri ->
             runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             attachedPhotos.add(uri)
         }
         if (uris.isNotEmpty()) {
             tab = 1
-            error = if (uris.size > room) "Можно прикрепить максимум 10 фото." else null
+            error = if (uris.size > room) "Можно прикрепить максимум 20 фото." else null
         }
     }
     val schedulePhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
             attachedPhotos.clear()
-            uris.take(10).forEach { uri ->
+            uris.take(20).forEach { uri ->
                 runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                 attachedPhotos.add(uri)
             }
             draft = "РАСПОЗНАЙ РАСПИСАНИЕ С ФОТО И СРАЗУ ВЕРНИ ТОЛЬКО ГОТОВЫЙ РЕЗУЛЬТАТ НА РУССКОМ ЯЗЫКЕ. Нужна только колонка класса 7Инж (7 инженерный класс), не перечисляй и не анализируй другие классы. Если на фото несколько смен или таблиц, найди именно заголовок 7Инж и считывай уроки только из этой колонки. Сохраняй названия предметов дословно на русском, как они напечатаны на фото; не переводи их на английский и не переименовывай. Для каждого урока укажи номер урока, время начала и окончания, предмет и кабинет, если он указан. Сгруппируй по дням только если на фото действительно указано несколько дней; если дата одна, укажи эту дату. Если заголовок 7Инж или конкретная ячейка неразборчивы, напиши «неразборчиво» и не угадывай. Не показывай ход рассуждений, этапы анализа, английские заголовки, варианты догадок и пояснения о других классах. Форматируй кратким списком, пригодным для прямого сохранения в разделе «Расписание»."
             tab = 1
-            error = if (uris.size > 10) "Для распознавания можно выбрать максимум 10 фото." else null
+            error = if (uris.size > 20) "Для распознавания можно выбрать максимум 20 фото." else null
         }
     }
 
@@ -275,7 +274,6 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                     NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Default.CalendarMonth, null) }, label = { Text("Расписание") }, colors = navColors)
                     NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Icon(Icons.Default.Check, null) }, label = { Text("Задачи") }, colors = navColors)
                     NavigationBarItem(selected = tab == 4, onClick = { tab = 4 }, icon = { Icon(Icons.Default.Calculate, null) }, label = { Text("Калькулятор") }, colors = navColors)
-                    NavigationBarItem(selected = tab == 5, onClick = { tab = 5 }, icon = { Icon(Icons.Default.Translate, null) }, label = { Text("Переводчик") }, colors = navColors)
                 }
             }
         ) { padding ->
@@ -535,8 +533,6 @@ private fun NexusApp(context: Context, launchIntent: Intent? = null) {
                 )
             } else if (page == 4) {
                 CalculatorScreen()
-            } else {
-                TranslatorScreen(apiKey = apiKey, onNeedKey = { showSettings = true }, modifier = Modifier.fillMaxSize().padding(padding))
             }
             }
         }
@@ -1045,7 +1041,7 @@ private fun askNexus(apiKey: String, history: List<ChatMessage>, prompt: String,
         val userContent: Any = if (imageDataUrls.isEmpty()) prompt else JSONArray().apply {
             put(JSONObject().put("type", "text").put("text",
                 "ОБЯЗАТЕЛЬНО: ответ дай на русском языке. Английский допускается только в самих ответах к упражнению по английскому языку, и тогда сразу добавь полный перевод на русский. Если предмет другой — ни одного английского предложения в ответе. Определи предмет по фото и выполни задание, а не просто перепиши или переведи условие.\n\nЗАПРОС: $prompt"))
-            imageDataUrls.take(10).forEach { imageUrl ->
+            imageDataUrls.take(20).forEach { imageUrl ->
                 put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", imageUrl).put("detail", "auto")))
             }
         }
